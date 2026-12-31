@@ -22,7 +22,7 @@ SD100 Studio now works like a desktop app: one button puts the animation on the 
 
 - There is no **Generate** step any more: the animation is converted when you install or export it, and only again after a change.
 - One **Export…** window writes the files you choose to one folder. Existing files are never replaced.
-- The plugin is exported as `com.sd100.screen-player.streamDeckPlugin` instead of a ZIP that has to be extracted.
+- The plugin is exported as `GALLEON_Screen_Player_<version>.streamDeckPlugin` instead of a ZIP that has to be extracted.
 - New look in dark grey and blue, with the preview in the centre and all settings on the right.
 - An unreadable GIF is refused when it is opened, not only when it is converted.
 
