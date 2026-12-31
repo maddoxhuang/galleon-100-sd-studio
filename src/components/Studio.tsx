@@ -104,6 +104,8 @@ export default function Studio() {
 
     const loading = useRef<AbortController | null>(null);
     const saving = useRef(false);
+    // Saves and questions about the open document. A file that has finished loading waits for them.
+    const busy = useRef<Promise<unknown>>(Promise.resolve());
     const dragDepth = useRef(0);
     // The animations in the undo history; their addresses are given back with the document.
     const urls = useRef<string[]>([]);
@@ -145,7 +147,13 @@ export default function Studio() {
         setJustSaved(false);
     };
 
+    const hold = <T,>(task: Promise<T>) => {
+        busy.current = Promise.allSettled([busy.current, task]);
+        return task;
+    };
+
     const show = (next: Work, name: string | null) => {
+        latest.current = { edits: next, dirty: false };
         const old = urls.current;
         setTimeout(() => old.forEach(url => URL.revokeObjectURL(url)));
         urls.current = next.source ? [next.source.url] : [];
@@ -165,6 +173,7 @@ export default function Studio() {
     const replaceSource = (next: Source) => {
         const { edits, dirty } = latest.current;
         const work = { ...edits, source: next, crop: { ...DEFAULT_CROP, fit: edits.crop.fit } };
+        latest.current = { edits: work, dirty };
         urls.current.push(next.url);
         setProject(null);
         setHistory(current => change(current, work, next.url, Date.now()));
@@ -174,8 +183,9 @@ export default function Studio() {
         setPlaying(true);
     };
 
-    const save = async (saveAs = false): Promise<boolean> => {
-        if (!source || saving.current) return false;
+    const writeDocument = async (saveAs: boolean): Promise<boolean> => {
+        // Another document may have been opened a moment ago; its file must not get this one.
+        if (!source || saving.current || latest.current.edits.source !== source) return false;
         saving.current = true;
         try {
             const bytes = await writeProject({ ...edits, source: source.file, template: edits.template?.bytes ?? null });
@@ -194,6 +204,8 @@ export default function Studio() {
             saving.current = false;
         }
     };
+
+    const save = (saveAs = false) => hold(writeDocument(saveAs));
 
     /** Whether the open document may be closed. */
     const mayDiscard = async () => {
@@ -231,6 +243,15 @@ export default function Studio() {
                 }
             }
             const loaded = await loadSource(media, signal);
+            let waiting;
+            do {
+                waiting = busy.current;
+                await waiting;
+            } while (waiting !== busy.current);
+            if (signal.aborted) {
+                URL.revokeObjectURL(loaded.url);
+                return;
+            }
             if (!opensProject && latest.current.edits.source) replaceSource(loaded);
             else show({ ...next, source: loaded }, opensProject ? file.name : null);
             setRecent(await call('opened', chosen instanceof File ? undefined : chosen.id));
@@ -257,7 +278,7 @@ export default function Studio() {
         return chosen;
     });
     const newDocument = async () => {
-        if (!await mayDiscard()) return;
+        if (!await hold(mayDiscard())) return;
         loading.current?.abort();
         await call('new');
         show(newWork(), null);
