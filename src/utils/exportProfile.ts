@@ -13,8 +13,8 @@ export interface ProfileOptions {
     playback?: Playback;
     source?: SourceGif;
     template?: ArrayBuffer;
-    /** Without the plugin: the page of the template to put the animation on, counted from 0, instead of a new one. */
-    page?: number;
+    /** Without the plugin: the pages of the template to put the animation on, counted from 0. None means a new page. */
+    pages?: number[];
     onProgress?: (percent: number) => void;
 }
 
@@ -151,27 +151,16 @@ export const exportStreamDeckProfile = async (
     }
     const native = options.playback === 'native';
     const zip = new JSZip();
-    const template = options.template ? await readProfileTemplate(options.template, native ? options.page : undefined) : undefined;
+    const template = options.template ? await readProfileTemplate(options.template, native, options.pages) : undefined;
     const profileUUID = uuidv4().toUpperCase();
-    const pageUUID = template?.animation ? template.ids[template.index] : uuidv4();
-    const animationIndex = template?.index ?? 0;
     const profileDir = `Profiles/${profileUUID}.sdProfile`;
-    const pageDir = `${profileDir}/Profiles/${template?.animation?.id ?? pageUUID.toUpperCase()}`;
+    const targets = (template?.targets ?? [{ index: 0, page: undefined, settled: false }]).map(({ index, page, settled }) => {
+        const id = page ? template!.ids[index] : uuidv4();
+        const data: Page = page?.data ?? { Controllers: [], Icon: '' };
+        return { index, settled, isNew: !page, id, data, directory: `${profileDir}/Profiles/${page?.id ?? id.toUpperCase()}` };
+    });
     // The dial returns to this page. Stream Deck counts pages from 1.
-    const dialTarget = native ? animationIndex + 1 : animationIndex;
-    const page: Page = template?.animation?.data ?? { Controllers: [], Icon: '' };
-    const actions = ensureController(page, 'Keypad').Actions!;
-    if (!template?.settled) {
-        page.Name = profileName;
-        addPageDial(page, dialTarget);
-    }
-    const icons = removeIcons(page, animationIndex, native);
-    const retained = referencedImages(page, animationIndex);
-    const imagePath = (name: string, extension = 'gif') => {
-        let path = `Images/${name}.${extension}`;
-        while (retained.has(path.toLowerCase())) path = path.replace('Images/', 'Images/sd100-');
-        return path;
-    };
+    const dialTarget = native ? targets[0].index + 1 : targets[0].index;
 
     if (template) {
         // The new archive owns the new root. Keep page IDs, folder references,
@@ -182,99 +171,110 @@ export const exportStreamDeckProfile = async (
             file.name = destination;
             zip.files[destination] = file;
         }
-        const navigation = template.addNavigation;
-        if (navigation) {
-            addPageDial(navigation.data, dialTarget);
-            zip.file(`${profileDir}/Profiles/${navigation.id}/manifest.json`, JSON.stringify(navigation.data));
+        const { neighbour } = template;
+        if (neighbour) {
+            addPageDial(neighbour.data, dialTarget);
+            zip.file(`${profileDir}/Profiles/${neighbour.id}/manifest.json`, JSON.stringify(neighbour.data));
         }
     }
 
-    // Remove the pictures that are replaced, unless another action uses them.
-    for (const { Background: image } of page.Controllers) {
-        if (typeof image === 'string' && /^Images\/[^/\\]+$/i.test(image) && !retained.has(image.toLowerCase())) zip.remove(`${pageDir}/${image}`);
-    }
-    for (const icon of icons) {
-        if (/^Images\/[^/]+$/i.test(icon) && !retained.has(icon.toLowerCase())) zip.remove(`${pageDir}/${icon}`);
-    }
-    for (const { name } of GALLEON_KEY_REGIONS) {
-        for (const extension of ['gif', 'webp']) zip.remove(`${pageDir}/${imagePath(name, extension)}`);
-    }
-    const addPicture = (name: string, image: Uint8Array, extension?: string) => {
-        const path = imagePath(name, extension);
-        zip.file(`${pageDir}/${path}`, image, { binary: true });
-        return path;
-    };
-    /** Whether a key of the page may be replaced, or is one the user has set up. */
-    const isFree = (action: Record<string, unknown> | undefined) => !action || isAppKey(action, animationIndex);
-    if (native) {
-        // Stream Deck plays every picture by itself.
-        for (const region of GALLEON_KEY_REGIONS) {
-            const position = `${region.col},${region.row}`;
-            const tile = findOne(tiles, tile => tile.name === region.name, region.width, region.height, `${region.name}.webp`);
-            const existing = actions[position], picture = addPicture(region.name, tile.buffer, 'webp');
-            if (isFree(existing)) {
-                actions[position] = { ActionID: existing?.ActionID ?? uuidv4(), ...createPictureKey(animationIndex + 1, picture) };
-            } else {
-                // The key keeps what it does and its title; each of its states shows the animation.
-                const states: unknown[] = Array.isArray(existing.States) && existing.States.length ? existing.States : [{}];
-                existing.States = states.map(state => ({ ...state as object, Image: picture }));
+    for (const { index, settled, data: page, directory } of targets) {
+        const actions = ensureController(page, 'Keypad').Actions!;
+        if (!settled) {
+            page.Name = profileName;
+            addPageDial(page, dialTarget);
+        }
+        const icons = removeIcons(page, index, native);
+        const retained = referencedImages(page, index);
+        const imagePath = (name: string, extension = 'gif') => {
+            let path = `Images/${name}.${extension}`;
+            while (retained.has(path.toLowerCase())) path = path.replace('Images/', 'Images/sd100-');
+            return path;
+        };
+        // Remove the pictures that are replaced, unless another action uses them.
+        for (const image of [...page.Controllers.map(({ Background }) => Background), ...icons]) {
+            if (typeof image === 'string' && /^Images\/[^/\\]+$/i.test(image) && !retained.has(image.toLowerCase())) zip.remove(`${directory}/${image}`);
+        }
+        for (const { name } of GALLEON_KEY_REGIONS) {
+            for (const extension of ['gif', 'webp']) zip.remove(`${directory}/${imagePath(name, extension)}`);
+        }
+        const addPicture = (name: string, image: Uint8Array, extension?: string) => {
+            const path = imagePath(name, extension);
+            zip.file(`${directory}/${path}`, image, { binary: true });
+            return path;
+        };
+        /** Whether a key of the page may be replaced, or is one the user has set up. */
+        const isFree = (action: Record<string, unknown> | undefined) => !action || isAppKey(action, index);
+        if (native) {
+            // Stream Deck plays every picture by itself.
+            for (const region of GALLEON_KEY_REGIONS) {
+                const position = `${region.col},${region.row}`;
+                const tile = findOne(tiles, tile => tile.name === region.name, region.width, region.height, `${region.name}.webp`);
+                const existing = actions[position], picture = addPicture(region.name, tile.buffer, 'webp');
+                if (isFree(existing)) {
+                    actions[position] = { ActionID: existing?.ActionID ?? uuidv4(), ...createPictureKey(index + 1, picture) };
+                } else {
+                    // The key keeps what it does and its title; each of its states shows the animation.
+                    const states: unknown[] = Array.isArray(existing.States) && existing.States.length ? existing.States : [{}];
+                    existing.States = states.map(state => ({ ...state as object, Image: picture }));
+                }
+            }
+            const { name, width, height } = GALLEON_SCREEN_REGION;
+            const screen = ensureController(page, 'Encoder');
+            screen.Background = addPicture(name, findOne(tiles, tile => tile.name === name, width, height, 'screen.webp').buffer, 'webp');
+            delete ensureController(page, 'Keypad').Background;
+            // The plugin draws over the icon of the page dial. Without it the icon has to be hidden,
+            // unless it is one the user has chosen.
+            const dial = screen.Actions!['0,0'];
+            const custom = Array.isArray(dial?.States) && dial.States.some(state => state?.Image || state?.Title);
+            if (!custom && dial?.UUID === 'com.elgato.streamdeck.keys.adaptor' && Array.isArray(dial.Actions) &&
+                dial.Actions.every(action => String(action?.UUID).startsWith('com.elgato.streamdeck.page.'))) {
+                Object.assign(dial, { LinkedTitle: false, States: [{ ShowTitle: false, Title: '' }], Encoder: { ...dial.Encoder as object, IconVisible: false } });
+            }
+        } else {
+            const masterTile = findOne(tiles, tile => tile.name === 'keys', GALLEON_CANVAS.width, GALLEON_CANVAS.height, 'keys.gif');
+            // Key 1 carries the animation; without it nothing would play.
+            if (!isFree(actions['0,0'])) throw new ProfileError('profile-conflict');
+            // One synchronized player action per key; key 1 carries the animation. The
+            // original GIF is usually far smaller than the master scaled up from it.
+            const animation = options.source && options.source.gif.length < masterTile.buffer.length
+                ? { sourceGif: toBase64(options.source.gif), view: options.source.view }
+                : { masterGif: toBase64(masterTile.buffer) };
+            for (const region of GALLEON_KEY_REGIONS) {
+                const key = region.row * 3 + region.col;
+                const position = `${region.col},${region.row}`;
+                const existing = actions[position];
+                if (!isFree(existing)) continue;
+                actions[position] = {
+                    ActionID: existing?.ActionID ?? uuidv4(),
+                    LinkedTitle: false,
+                    Name: '',
+                    Plugin: { Name: 'GALLEON Screen Player', UUID: screenPlayer.pluginUUID, Version: screenPlayer.version },
+                    Resources: null,
+                    Settings: { animationId: profileUUID, key, ...(key === 0 ? animation : {}) },
+                    State: 0,
+                    States: [{ ShowTitle: false }],
+                    UUID: screenPlayer.keyActionUUID,
+                };
+            }
+
+            // The synchronized plugin owns all moving pixels. Native custom GIF icons
+            // would start independent clocks and overwrite the hardware frames.
+            // Keep the first master/screen frame as a static fallback only.
+            for (const [name, type, width, height] of [
+                ['keys', 'Keypad', GALLEON_CANVAS.width, GALLEON_CANVAS.height],
+                ['screen', 'Encoder', GALLEON_SCREEN_REGION.width, GALLEON_SCREEN_REGION.height],
+            ] as const) {
+                const tile = findOne(tiles, tile => tile.name === name, width, height, `${name}.gif`);
+                ensureController(page, type).Background = addPicture(name, copyGif(tile.buffer, 1)?.gif ?? tile.buffer);
             }
         }
-        const { name, width, height } = GALLEON_SCREEN_REGION;
-        const screen = ensureController(page, 'Encoder');
-        screen.Background = addPicture(name, findOne(tiles, tile => tile.name === name, width, height, 'screen.webp').buffer, 'webp');
-        delete ensureController(page, 'Keypad').Background;
-        // The plugin draws over the icon of the page dial. Without it the icon has to be hidden,
-        // unless it is one the user has given a page of their own.
-        const dial = screen.Actions!['0,0'];
-        const customDial = template?.settled && Array.isArray(dial?.States) && dial.States.some(state => state?.Image || state?.Title);
-        if (!customDial && dial?.UUID === 'com.elgato.streamdeck.keys.adaptor' && Array.isArray(dial.Actions) &&
-            dial.Actions.every(action => String(action?.UUID).startsWith('com.elgato.streamdeck.page.'))) {
-            Object.assign(dial, { LinkedTitle: false, States: [{ ShowTitle: false, Title: '' }], Encoder: { ...dial.Encoder as object, IconVisible: false } });
-        }
-    } else {
-        const masterTile = findOne(tiles, tile => tile.name === 'keys', GALLEON_CANVAS.width, GALLEON_CANVAS.height, 'keys.gif');
-        // Key 1 carries the animation; without it nothing would play.
-        if (!isFree(actions['0,0'])) throw new ProfileError('profile-conflict');
-        // One synchronized player action per key; key 1 carries the animation. The
-        // original GIF is usually far smaller than the master scaled up from it.
-        const animation = options.source && options.source.gif.length < masterTile.buffer.length
-            ? { sourceGif: toBase64(options.source.gif), view: options.source.view }
-            : { masterGif: toBase64(masterTile.buffer) };
-        for (const region of GALLEON_KEY_REGIONS) {
-            const key = region.row * 3 + region.col;
-            const position = `${region.col},${region.row}`;
-            const existing = actions[position];
-            if (!isFree(existing)) continue;
-            actions[position] = {
-                ActionID: existing?.ActionID ?? uuidv4(),
-                LinkedTitle: false,
-                Name: '',
-                Plugin: { Name: 'GALLEON Screen Player', UUID: screenPlayer.pluginUUID, Version: screenPlayer.version },
-                Resources: null,
-                Settings: { animationId: profileUUID, key, ...(key === 0 ? animation : {}) },
-                State: 0,
-                States: [{ ShowTitle: false }],
-                UUID: screenPlayer.keyActionUUID,
-            };
-        }
-
-        // The synchronized plugin owns all moving pixels. Native custom GIF icons
-        // would start independent clocks and overwrite the hardware frames.
-        // Keep the first master/screen frame as a static fallback only.
-        for (const [name, type, width, height] of [
-            ['keys', 'Keypad', GALLEON_CANVAS.width, GALLEON_CANVAS.height],
-            ['screen', 'Encoder', GALLEON_SCREEN_REGION.width, GALLEON_SCREEN_REGION.height],
-        ] as const) {
-            const tile = findOne(tiles, tile => tile.name === name, width, height, `${name}.gif`);
-            ensureController(page, type).Background = addPicture(name, copyGif(tile.buffer, 1)?.gif ?? tile.buffer);
-        }
+        zip.file(`${directory}/manifest.json`, JSON.stringify(page));
     }
-
-    zip.file(`${pageDir}/manifest.json`, JSON.stringify(page));
 
     // A separate functional page keeps all twelve animation keys intact.
     // Its matching native dial lets the user get back without reserving a key.
+    const [{ id: pageUUID, isNew }] = targets;
     const pages = { Default: uuidv4(), Pages: [pageUUID, uuidv4()] };
     if (!template) {
         for (const [id, name] of [[pages.Pages[1], functionsPageName], [pages.Default, '']]) {
@@ -283,7 +283,7 @@ export const exportStreamDeckProfile = async (
                 Icon: '', Name: name,
             }));
         }
-    } else if (!template.animation) template.ids.push(pageUUID);
+    } else if (isNew) template.ids.push(pageUUID);
 
     // --- Profile-level manifest ---
     zip.file(`${profileDir}/manifest.json`, JSON.stringify({

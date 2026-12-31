@@ -10,7 +10,7 @@ SD100 Studio now works like a desktop app: one button puts the animation on the 
 
 - **Install to keyboard**: checks the player plugin, installs or updates it if needed and hands the profile to Stream Deck, which only asks you to confirm.
 - **No plugin** under **Playback**: cuts the animation into 13 animated WebP pictures that Stream Deck plays by itself, so nothing but the profile has to be installed. The screen and keys are not kept in step this way, and the frame rate is limited to 16 fps; the player plugin remains the default.
-- **Animation page**: without the plugin, the animation can go on a page of your own profile. The keys you have set up there keep their actions and titles and show their part of the animation.
+- **Animation pages**: without the plugin, the animation can go on one or more pages of your own profile. The keys you have set up there keep their actions and titles and show their part of the animation.
 - Projects: save the source, framing and profile options as a `.sd100` file and continue later. The app asks before it closes unsaved changes, and lists recent files.
 - Opening another GIF or WebM keeps the profile options, asks nothing and can be undone.
 - Undo and redo for every change.

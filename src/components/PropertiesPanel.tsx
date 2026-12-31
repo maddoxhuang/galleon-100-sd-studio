@@ -16,8 +16,8 @@ export interface Edits {
     profileName: string;
     playback: Playback;
     template: Template | null;
-    /** Without the plugin: the page of the template that gets the animation; null for a new page. */
-    page: number | null;
+    /** Without the plugin: the pages of the template that get the animation; none means a new page. */
+    pages: number[];
 }
 
 interface Props {
@@ -36,10 +36,12 @@ const formatSize = (bytes: number) => bytes >= 1024 * 1024
 export default function PropertiesPanel({ source, edits, defaultName, onChange, picking, onPickTemplate }: Props) {
     const messages = useMessages();
     const t = messages.profilePanel;
-    const { template, page } = edits;
+    const { template, pages } = edits;
     const native = edits.playback === 'native';
-    const choosesPage = native && template?.mode === 'append';
-    const pageLabel = (index: number) => `${index + 1} · ${template?.pages[index] || t.unnamedPage}`;
+    const placement = template && (native ? template.newPage : template.plugin);
+    const togglePage = (index: number) => onChange({
+        pages: pages.includes(index) ? pages.filter(page => page !== index) : [...pages, index].sort((a, b) => a - b),
+    }, `page-${index}`);
     return (
         <aside className="properties">
             <CropControls source={source} value={edits.crop} onChange={(crop, group) => onChange({ crop }, group)} />
@@ -61,30 +63,35 @@ export default function PropertiesPanel({ source, edits, defaultName, onChange, 
                 <div className="base-row" role="group" aria-labelledby="template-label">
                     <span className="base-name" title={template?.name}>{picking ? t.reading : template ? template.name : t.baseNew}</span>
                     {template && (
-                        <button type="button" className="icon-button" onClick={() => onChange({ template: null, page: null }, 'template')} aria-label={t.clear} title={t.clear}>
+                        <button type="button" className="icon-button" onClick={() => onChange({ template: null, pages: [] }, 'template')} aria-label={t.clear} title={t.clear}>
                             <CloseIcon size={14} />
                         </button>
                     )}
                     <button type="button" className="button" onClick={onPickTemplate} disabled={picking}>{t.change}</button>
                 </div>
-                {choosesPage && (
-                    <div className="field-row">
-                        <label htmlFor="template-page">{t.page}</label>
-                        <select id="template-page" value={page ?? ''} onChange={event => onChange({ page: event.target.value === '' ? null : Number(event.target.value) }, 'page')}>
-                            {template.canAppend && <option value="">{t.newPage}</option>}
-                            {template.pages.map((_, index) => <option key={index} value={index}>{pageLabel(index)}</option>)}
-                        </select>
-                    </div>
+                {template && native && (
+                    <fieldset className="page-list">
+                        <legend className="field-label">{t.pages}</legend>
+                        <div>
+                            {template.pages.map((name, index) => (
+                                <label key={index}>
+                                    {/* A page of the plugin has to change, and without room for a new page one has to stay chosen. */}
+                                    <input type="checkbox" checked={pages.includes(index)} onChange={() => togglePage(index)}
+                                        disabled={index === template.synced || (!template.newPage.possible && pages.length === 1 && pages[0] === index)} />
+                                    <span>{index + 1} · {name || t.unnamedPage}</span>
+                                </label>
+                            ))}
+                        </div>
+                    </fieldset>
                 )}
-                {template && (
+                {template && placement && (
                     <div className="template-detail">
-                        {choosesPage && page !== null ? <p>{t.onPage(pageLabel(page))}</p>
-                            : template.mode === 'append' && !template.canAppend ? <p>{messages.notices['profile-conflict']}</p>
+                        {native && pages.length ? <><p>{t.onPages(pages.length)}</p><p>{t.ownKeys}</p></>
+                            : !placement.possible ? <p>{messages.notices['profile-conflict']}</p>
                             : <>
-                                <p>{t[template.mode](template.pageCount)}</p>
-                                {template.addsNavigation && <p>{t.navigation}</p>}
+                                <p>{t[!native && template.animated.length ? 'replace' : 'append'](template.pages.length)}</p>
+                                {placement.addsNavigation && <p>{t.navigation}</p>}
                             </>}
-                        {native && (template.mode === 'replace' || page !== null) && <p>{t.ownKeys}</p>}
                         <p>{t.keepPrivate}</p>
                     </div>
                 )}

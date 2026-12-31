@@ -92,23 +92,26 @@ Opening another GIF or WebM only replaces the animation, without a question: the
 2. In SD100 Studio, click **Choose…** under **Based on** and pick that file (up to 512 MB). The panel shows what will happen:
    - A profile without an SD100 Studio animation keeps all its pages and gets an animation page at the end. If no page leads there yet, page navigation is added to the empty left dial of the page next to it.
    - A profile that already has an SD100 Studio animation gets the new one in its place, with or without the plugin.
+   - With **No plugin**, you can choose the pages yourself; see [below](#your-own-keys-on-the-animation).
 3. Install or export as usual. The result is a new profile: your original file and the profile in Stream Deck are not changed.
 
 #### Your own keys on the animation
 
 With **No plugin**, the animated keys can do something:
 
-1. In the Stream Deck app, set up the keys on a page of your GALLEON profile and export the profile. Any action works, also those of other plugins.
-2. In SD100 Studio, choose the profile under **Based on**, set **Playback** to **No plugin** and pick the page under **Animation page**. **New page** adds a page for the animation instead and leaves yours alone.
+1. In the Stream Deck app, set up the keys on one or more pages of your GALLEON profile and export the profile. Any action works, also those of other plugins.
+2. In SD100 Studio, choose the profile under **Based on**, set **Playback** to **No plugin** and tick the pages under **Animation pages**. They all get the same animation. Without a tick, a new page is added for the animation and yours are left alone.
 3. Install or export.
 
-The keys keep their actions, settings and titles, and the page keeps its name and dials. The animation replaces the screen background and the icons of all keys on that page, also icons that change with the state of an action; use titles to tell the keys apart. Keys without an action are filled with the animation. An animation page made by SD100 Studio works the same way: put your actions on it in Stream Deck, export it and choose it under **Based on**.
+The keys keep their actions, settings and titles, and the pages keep their names and dials. The animation replaces the screen background and the icons of all keys on the ticked pages, also icons that change with the state of an action; use titles to tell the keys apart. Keys without an action are filled with the animation. An animation page made by SD100 Studio works the same way: put your actions on it in Stream Deck, export it and choose it under **Based on**.
 
-If you change such a profile back to **In sync**, your keys keep their actions but show their standard icon, and the top-left key has to be free for the plugin.
+Pages that already have an animation are ticked when you choose the profile. Untick one to keep what it shows. Every page holds its own copy of the pictures, so the profile grows with each page.
+
+If you change such a profile back to **In sync**, your keys keep their actions but show their standard icon, and the top-left key has to be free for the plugin. The plugin plays on one page only, so a profile with the animation on several pages cannot be changed back.
 
 #### Limits
 
-A layout that cannot be reused safely, for example one with two animations or with the left dial needed for navigation already in use, is rejected with an explanation.
+A layout that cannot be reused safely, for example one with two animations of the plugin or with the left dial needed for navigation already in use, is rejected with an explanation.
 
 > [!WARNING]
 > The copy contains all actions of the original profile, including their settings, and so does a project that is based on it. Do not share them publicly.

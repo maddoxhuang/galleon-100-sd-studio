@@ -35,9 +35,9 @@ const SHORTCUTS: Record<string, CommandId> = {
 const SHORTCUT_OF: Partial<Record<CommandId, string>> = { exit: 'Alt+F4' };
 for (const [keys, id] of Object.entries(SHORTCUTS)) SHORTCUT_OF[id] ??= keys;
 
-const newWork = (): Work => ({ source: null, crop: { ...DEFAULT_CROP }, fps: DEFAULT_WEBM_FPS, profileName: '', playback: 'plugin', template: null, page: null });
-/** A new page, unless the profile only has room on its own pages. */
-const firstPage = (template: ProfileTemplateInfo | null) => template?.mode === 'append' && !template.canAppend ? 0 : null;
+const newWork = (): Work => ({ source: null, crop: { ...DEFAULT_CROP }, fps: DEFAULT_WEBM_FPS, profileName: '', playback: 'plugin', template: null, pages: [] });
+/** The pages that have an animation, else a new page. Without room for one the first page takes its place. */
+const firstPages = ({ animated, newPage }: ProfileTemplateInfo) => animated.length || newPage.possible ? animated : [0];
 const withoutExtension = (name: string) => name.replace(/\.[^.]+$/, '');
 
 const unsupportedFile = () => Object.assign(new Error('Unsupported file'), { code: 'unsupported-file' });
@@ -219,11 +219,14 @@ export default function Studio() {
             let media = file;
             const next = newWork();
             if (opensProject) {
-                const { source: original, template, ...settings } = await readProject(await file.arrayBuffer());
+                const { source: original, template, pages, ...settings } = await readProject(await file.arrayBuffer());
                 media = original;
                 Object.assign(next, settings);
-                if (template) next.template = { ...await inspectProfileTemplate(template), bytes: template };
-                if (next.page === null || next.page >= (next.template?.pageCount ?? 0)) next.page = firstPage(next.template);
+                if (template) {
+                    next.template = { ...await inspectProfileTemplate(template), bytes: template };
+                    const { length } = next.template.pages;
+                    next.pages = pages?.every(page => page < length) ? pages : firstPages(next.template);
+                }
             }
             const loaded = await loadSource(media, signal);
             if (!opensProject && latest.current.edits.source) replaceSource(loaded);
@@ -266,10 +269,9 @@ export default function Studio() {
             if (!chosen) return;
             const bytes = await (await readChosen(chosen)).arrayBuffer();
             const info = await inspectProfileTemplate(bytes);
-            const page = firstPage(info);
-            // The plugin needs the page for itself, so it cannot use one of the user's.
-            if (page !== null && edits.playback === 'plugin') throw Object.assign(new Error('No room for a new page'), { code: 'profile-conflict' });
-            edit({ template: { ...info, bytes }, page }, 'template');
+            // Without the plugin the user can still choose one of the pages that are there.
+            if (edits.playback === 'plugin' && !info.plugin.possible) throw Object.assign(new Error('No room for the animation'), { code: 'profile-conflict' });
+            edit({ template: { ...info, bytes }, pages: firstPages(info) }, 'template');
             setNotice(null);
         } catch (error) {
             setNotice(noticeFor(error, 'profile-invalid'));
@@ -280,13 +282,13 @@ export default function Studio() {
 
     const build = async (signal: AbortSignal, onProgress: (progress: ConversionProgress) => void, backgrounds = false) => {
         if (!source) throw new Error('No animation is open.');
-        const { crop, fps, template, playback, page } = edits;
-        const key = [source, crop, source.kind === 'webm' && fps, profileName, template, playback, page, language];
+        const { crop, fps, template, playback, pages } = edits;
+        const key = [source, crop, source.kind === 'webm' && fps, profileName, template, playback, pages, language];
         const last = outputs.current;
         if (last?.key.every((value, index) => value === key[index]) && (!backgrounds || last.value.backgrounds.length)) return last.value;
         try {
             const value = await generateOutputs(source.file, crop, {
-                fps, profileName, functionsPageName: t.profile.functionsPage, playback, backgrounds, template: template?.bytes, page: page ?? undefined, signal,
+                fps, profileName, functionsPageName: t.profile.functionsPage, playback, backgrounds, template: template?.bytes, pages, signal,
                 onProgress: progress => {
                     onProgress(progress);
                     // Converting takes most of the time; packing fills the last tenth.
@@ -330,7 +332,7 @@ export default function Studio() {
         play: { ...text('play'), run: () => setPlaying(!playing), disabled: !isVideo, checked: isVideo && playing },
         install: { ...text('install'), run: () => showDialog('install'), disabled: !open },
         useProfile: { ...text('useProfile'), run: () => void pickTemplate(), disabled: !open || picking },
-        newProfile: { ...text('newProfile'), run: () => edit({ template: null, page: null }, 'template'), disabled: !edits.template },
+        newProfile: { ...text('newProfile'), run: () => edit({ template: null, pages: [] }, 'template'), disabled: !edits.template },
         guide: { ...text('guide'), run: () => showDialog('guide') },
         about: { ...text('about'), run: () => showDialog('about') },
     };

@@ -18,11 +18,13 @@ export interface ProjectSettings {
     fps: number;
     profileName: string;
     playback: Playback;
-    /** The page of the template to use without the plugin, counted from 0; null for a new page. */
-    page: number | null;
+    /** The pages of the template to use without the plugin, counted from 0; none means a new page. */
+    pages: number[];
 }
 
-export interface Project extends ProjectSettings {
+export interface Project extends Omit<ProjectSettings, 'pages'> {
+    /** null when the project was saved without a choice. */
+    pages: number[] | null;
     source: File;
     template: ArrayBuffer | null;
 }
@@ -37,12 +39,12 @@ export class ProjectError extends Error {
 
 export const isProject = (name: string) => name.toLowerCase().endsWith(PROJECT_EXTENSION);
 
-export async function writeProject({ source, template, crop, fps, profileName, playback, page }: Project): Promise<Uint8Array> {
+export async function writeProject({ source, template, crop, fps, profileName, playback, pages }: Project): Promise<Uint8Array> {
     const kind = getMediaKind(source);
     if (!kind) throw new ProjectError('project-invalid');
     const zip = new JSZip();
     zip.file(MANIFEST, JSON.stringify({
-        format: FORMAT, version: VERSION, source: { name: source.name, kind }, crop, fps, profileName, playback, page, template: template !== null,
+        format: FORMAT, version: VERSION, source: { name: source.name, kind }, crop, fps, profileName, playback, pages, template: template !== null,
     }, null, 2));
     // Both are compressed formats already.
     zip.file(`source.${kind}`, await source.arrayBuffer());
@@ -71,7 +73,7 @@ export async function readProject(bytes: ArrayBuffer): Promise<Project> {
             fps: WEBM_FRAME_RATES.some(rate => rate === fps) ? fps : DEFAULT_WEBM_FPS,
             profileName,
             playback: data.playback === 'native' ? 'native' : 'plugin',
-            page: Number.isInteger(data.page) && data.page >= 0 ? data.page : null,
+            pages: Array.isArray(data.pages) && data.pages.every((page: unknown) => Number.isInteger(page) && Number(page) >= 0) ? data.pages : null,
         };
     } catch (error) {
         if (error instanceof ProjectError) throw error;

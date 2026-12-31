@@ -18,12 +18,21 @@ export type Page = RecordData & { Controllers: Controller[] };
 type ProfilePage = { id: string; data: Page };
 export interface ProfileTemplateInfo {
     name: string;
-    pageCount: number;
     /** The names of the pages, in order; a page without one has an empty name. */
     pages: string[];
-    mode: 'replace' | 'append';
-    /** Whether the animation can have a page of its own that the user can get to. */
-    canAppend: boolean;
+    /** The pages that already have an animation, counted from 0. */
+    animated: number[];
+    /** The one of them that the plugin plays. */
+    synced: number | null;
+    /** A page of its own for the animation. */
+    newPage: Placement;
+    /** Playback with the plugin, on the animation page or a new one. */
+    plugin: Placement;
+}
+export interface Placement {
+    /** Whether the user can get to the page and back. */
+    possible: boolean;
+    /** Whether a page next to it gets page navigation for that. */
     addsNavigation: boolean;
 }
 
@@ -149,8 +158,18 @@ function linksTo(page: Page, index: number, target: number | undefined) {
 
 const leftFree = (page: ProfilePage) => !page.data.Controllers.find(c => c.Type === 'Encoder')?.Actions?.['0,0'];
 
-/** target: the page for the animation of a profile that has none yet, instead of a new page. */
-async function parseProfile(buffer: ArrayBuffer, target?: number) {
+/** How to get to a page and back; one that does not exist yet follows the last one. */
+function findNavigation(pages: ProfilePage[], index: number) {
+    const page: ProfilePage | undefined = pages[index];
+    const incoming = pages.some((other, i) => i !== index && linksTo(other.data, i, index));
+    const missing = !incoming && (!page || pages.length > 1);
+    // Page navigation goes on the left dial of a page next to it, if that is free.
+    const neighbour = missing ? [pages[index - 1], pages[index + 1]].find(other => other && leftFree(other)) : undefined;
+    const outgoing = !page || pages.length < 2 || leftFree(page) || linksTo(page.data, index, undefined);
+    return { index, possible: outgoing && (!missing || !!neighbour), neighbour };
+}
+
+async function parseProfile(buffer: ArrayBuffer) {
     const names = checkDirectory(buffer);
     const zip = await JSZip.loadAsync(buffer, { checkCRC32: true });
     const paths = Object.keys(zip.files);
@@ -178,7 +197,7 @@ async function parseProfile(buffer: ArrayBuffer, target?: number) {
     const indices = ids.map(id => id.toUpperCase());
     check(new Set(indices).size === ids.length);
     const pages = new Map<string, ProfilePage>();
-    let animation: ProfilePage | undefined;
+    let player: ProfilePage | undefined;
     for (const path of paths) {
         if (!path.startsWith(directory + 'Profiles/') || !path.endsWith('/manifest.json')) continue;
         const id = path.slice(directory.length + 'Profiles/'.length, -'/manifest.json'.length);
@@ -188,8 +207,8 @@ async function parseProfile(buffer: ArrayBuffer, target?: number) {
         const page = { id, data };
         pages.set(key, page);
         if (animationPage(data)) {
-            check(!animation && indices.includes(key), 'profile-conflict');
-            animation = page;
+            check(!player && indices.includes(key), 'profile-conflict');
+            player = page;
         }
     }
     check(typeof root.Pages.Default === 'string' && pages.has(root.Pages.Default.toUpperCase()));
@@ -198,58 +217,55 @@ async function parseProfile(buffer: ArrayBuffer, target?: number) {
         check(page);
         return page;
     });
-    let pictures = false;
-    if (!animation) {
-        const found = ordered.filter(isPicturePage);
-        check(found.length < 2, 'profile-conflict');
-        animation = found[0];
-        pictures = !!animation;
-    }
-    const mode = animation ? 'replace' : 'append';
-    if (!animation && target !== undefined) {
-        animation = ordered[target];
-        check(animation);
-    }
-    const index = animation ? ordered.indexOf(animation) : ordered.length;
-    // A page the user has set up keeps its name, its dials and the way to it. The pages
-    // this app makes have nothing but picture keys and always lead to the other pages.
-    const settled = !!animation && (mode === 'append' || (pictures &&
-        (keysOf(animation).some(action => !isPictureKey(action, index)) || !linksTo(animation.data, index, undefined))));
-    let addNavigation: ProfilePage | undefined;
-    let blocked = false;
-    if (!settled) {
-        const incoming = ordered.some((page, i) => i !== index && linksTo(page.data, i, index));
-        if (!incoming && (!animation || ordered.length > 1)) {
-            addNavigation = [ordered[index - 1], ordered[index + 1]].find(page => page && leftFree(page));
-            blocked = !addNavigation && !pictures;
-        }
-        if (animation && ordered.length > 1 && !leftFree(animation) && !linksTo(animation.data, index, undefined)) blocked = true;
-    }
+    const synced = player ? ordered.indexOf(player) : null;
+    const pictures = ordered.flatMap((page, index) => index !== synced && isPicturePage(page, index) ? [index] : []);
+    const newPage = { ...findNavigation(ordered, ordered.length), settled: false };
+    // The plugin plays on one page: its own, else the one with pictures, else a new one.
+    // A page with pictures that the user has set up keeps its name, its dials and the way
+    // to it. The pages this app makes only have picture keys and always lead to the others.
+    const index = synced ?? pictures[0] ?? ordered.length;
+    const settled = index !== synced && index < ordered.length &&
+        (keysOf(ordered[index]).some(action => !isPictureKey(action, index)) || !linksTo(ordered[index].data, index, undefined));
+    const plugin = { ...settled ? { index, possible: true, neighbour: undefined } : findNavigation(ordered, index), settled };
+    if (synced === null && pictures.length > 1) plugin.possible = false;
     const info: ProfileTemplateInfo = {
-        name: root.Name, pageCount: ids.length, pages: ordered.map(({ data }) => typeof data.Name === 'string' ? data.Name.trim() : ''),
-        mode, canAppend: mode === 'append' && !blocked, addsNavigation: !!addNavigation,
+        name: root.Name, pages: ordered.map(({ data }) => typeof data.Name === 'string' ? data.Name.trim() : ''),
+        animated: [...pictures, ...synced === null ? [] : [synced]].sort((a, b) => a - b), synced,
+        newPage: { possible: newPage.possible, addsNavigation: !!newPage.neighbour },
+        plugin: { possible: plugin.possible, addsNavigation: !!plugin.neighbour },
     };
-    return { zip, directory, pack, plugins, root, pages: root.Pages, ids, animation, index, settled, addNavigation, blocked, info };
+    return { zip, directory, pack, plugins, root, pages: root.Pages, ids, ordered, newPage, plugin, info };
 }
 
-async function parse(buffer: ArrayBuffer, target?: number) {
+async function parse(buffer: ArrayBuffer) {
     try {
-        return await parseProfile(buffer, target);
+        return await parseProfile(buffer);
     } catch (error) {
         if (error instanceof ProfileError) throw error;
         throw new ProfileError('profile-invalid');
     }
 }
 
-export async function readProfileTemplate(buffer: ArrayBuffer, target?: number) {
-    const template = await parse(buffer, target);
-    check(!template.blocked, 'profile-conflict');
-    return template;
+/**
+ * The pages for the animation. Without the plugin these are the given ones, or those that
+ * have an animation already; none of them means a new page. A page of the plugin is always
+ * one of them, because the result must not need the plugin any more.
+ */
+export async function readProfileTemplate(buffer: ArrayBuffer, native: boolean, pages?: number[]) {
+    const template = await parse(buffer);
+    const { ordered, info: { animated, synced } } = template;
+    const chosen = native ? [...new Set([...pages ?? animated, ...synced === null ? [] : [synced]])].sort((a, b) => a - b) : [];
+    check(chosen.every(index => ordered[index]));
+    const { index, possible, neighbour, settled } = native ? template.newPage : template.plugin;
+    check(chosen.length || possible, 'profile-conflict');
+    return {
+        ...template,
+        targets: chosen.length ? chosen.map(index => ({ index, page: ordered[index], settled: true }))
+            : [{ index, page: ordered[index] as ProfilePage | undefined, settled }],
+        neighbour: chosen.length ? undefined : neighbour,
+    };
 }
 
-/** A profile that has no room for a new page can still have the animation on one of its own pages. */
 export async function inspectProfileTemplate(template: ArrayBuffer): Promise<ProfileTemplateInfo> {
-    const { info, blocked } = await parse(template);
-    check(!blocked || info.mode === 'append', 'profile-conflict');
-    return info;
+    return (await parse(template)).info;
 }
