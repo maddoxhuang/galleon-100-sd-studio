@@ -26,6 +26,10 @@ SD100 Studio now works like a desktop app: one button puts the animation on the 
 - New look in dark grey and blue, with the preview in the centre and all settings on the right.
 - An unreadable GIF is refused when it is opened, not only when it is converted.
 
+### Fixed
+
+- An animation page added to an existing profile could be left without a way back to it when keys go to the last page of that profile. It gets page navigation now.
+
 ### Removed
 
 - The `stream_deck_gifs.zip` output. Export `screen.gif` and `keys.gif` directly.

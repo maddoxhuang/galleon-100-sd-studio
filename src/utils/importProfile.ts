@@ -141,7 +141,8 @@ const isPicturePage = (page: ProfilePage, index: number) => {
     return (typeof screen === 'string' && /^Images[/\\](?:sd100-)*screen\.webp$/i.test(screen)) || keysOf(page).some(action => isPictureKey(action, index));
 };
 
-// Recognize direct page actions and the controls inside a native dial trigger.
+// Recognize direct page actions and the controls inside a native dial trigger. The indices count
+// from 0, Stream Deck's page numbers from 1. Earlier versions of this app wrote 0 for the first page.
 function linksTo(page: Page, index: number, target: number | undefined) {
     const links = (action: RecordData) => {
         if (isPictureKey(action, index)) return false;
@@ -149,7 +150,8 @@ function linksTo(page: Page, index: number, target: number | undefined) {
         if (action.UUID === 'com.elgato.streamdeck.page.previous') return target === undefined || index - 1 === target;
         if (action.UUID !== 'com.elgato.streamdeck.page.goto' || !record(action.Settings) ||
             !Number.isInteger(action.Settings.PageIndex)) return false;
-        return target === undefined ? action.Settings.PageIndex !== index : action.Settings.PageIndex === target;
+        const page = Math.max(Number(action.Settings.PageIndex), 1) - 1;
+        return target === undefined ? page !== index : page === target;
     };
     return page.Controllers.some(c => Object.values(c.Actions ?? {}).some(action =>
         links(action) || (action.UUID === 'com.elgato.streamdeck.keys.adaptor' && Array.isArray(action.Actions) &&
