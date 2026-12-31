@@ -1,7 +1,7 @@
 import { parseGIF, decompressFrame, type ParsedFrame } from 'gifuct-js';
 import { DEFAULT_CROP, type CropSettings } from '../lib/gifCrop';
 import { MediaError } from '../lib/media';
-import { createFrameCanvas, createGifOutputs, type TileData } from './gifOutputs';
+import { createFrameCanvas, createOutputs, type OutputFormats, type TileData } from './gifOutputs';
 
 export type { TileData } from './gifOutputs';
 
@@ -13,13 +13,14 @@ export type { TileData } from './gifOutputs';
 export const processGif = async (file: File, crop: CropSettings = DEFAULT_CROP, options: {
     onProgress?: (progress: { completed: number; total: number }) => void;
     signal?: AbortSignal;
+    formats?: OutputFormats;
 } = {}): Promise<TileData[]> => {
     options.signal?.throwIfAborted();
     const gif = parseGIF(await file.arrayBuffer());
     const frames = gif.frames.filter(frame => 'image' in frame);
     if (frames.length === 0) throw new MediaError('gif-no-frames', 'The GIF has no usable frames.');
 
-    const outputs = createGifOutputs({ width: gif.lsd.width, height: gif.lsd.height }, crop);
+    const outputs = createOutputs({ width: gif.lsd.width, height: gif.lsd.height }, crop, options.formats);
 
     const canvas = createFrameCanvas(gif.lsd.width, gif.lsd.height);
     const ctx = canvas.getContext('2d')!;
@@ -48,7 +49,7 @@ export const processGif = async (file: File, crop: CropSettings = DEFAULT_CROP, 
         ctx.drawImage(tempCanvas, dims.left, dims.top);
 
         // Composite in source coordinates first; then apply exactly the preview transform.
-        outputs.addFrame(canvas, frame.delay);
+        await outputs.addFrame(canvas, frame.delay);
         previous = { dims, disposalType: frame.disposalType };
         options.onProgress?.({ completed: i + 1, total: frames.length });
     }

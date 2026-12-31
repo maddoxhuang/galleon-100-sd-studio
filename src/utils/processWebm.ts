@@ -1,6 +1,6 @@
 import { DEFAULT_CROP, type CropSettings, type ImageSize } from '../lib/gifCrop';
 import { DEFAULT_WEBM_FPS, getVideoTimeline } from '../lib/media';
-import { createGifOutputs, type TileData } from './gifOutputs';
+import { createOutputs, type OutputFormats, type TileData } from './gifOutputs';
 import { loadVideo, seekVideo } from './videoSource';
 
 export interface VideoProgress { completed: number; total: number }
@@ -8,6 +8,7 @@ export interface VideoProgress { completed: number; total: number }
 interface VideoOptions {
     fps?: number;
     signal?: AbortSignal;
+    formats?: OutputFormats;
     onProgress?: (progress: VideoProgress) => void;
 }
 
@@ -17,7 +18,7 @@ export async function encodeWebm(
     readFrame: (time: number) => Promise<ImageBitmap | HTMLVideoElement>, options: VideoOptions,
 ): Promise<TileData[]> {
     const timeline = getVideoTimeline(source.duration, options.fps ?? DEFAULT_WEBM_FPS);
-    const outputs = createGifOutputs(source, crop);
+    const outputs = createOutputs(source, crop, options.formats);
     options.onProgress?.({ completed: 0, total: timeline.frameCount });
     for (let i = 0; i < timeline.frameCount; i++) {
         options.signal?.throwIfAborted();
@@ -25,7 +26,7 @@ export async function encodeWebm(
         const image = await readFrame(frame.time);
         try {
             options.signal?.throwIfAborted();
-            outputs.addFrame(image, frame.delay);
+            await outputs.addFrame(image, frame.delay);
         } finally {
             if ('close' in image) image.close();
         }
