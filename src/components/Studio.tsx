@@ -86,8 +86,8 @@ export default function Studio() {
     const [recent, setRecent] = useState<RecentFile[]>([]);
     const [keyboard, setKeyboard] = useState<KeyboardState | null>(null);
 
-    // The name of the open project file; an animation that is not in a project yet has none.
-    const [project, setProject] = useState<string | null>(null);
+    // The open project file and the animation saved in it.
+    const [project, setProject] = useState<{ name: string; source: Source } | null>(null);
     const [history, setHistory] = useState<History<Work>>(() => startHistory(newWork()));
     // The work as it was last opened or saved.
     const [saved, setSaved] = useState<Work>(history.present);
@@ -115,7 +115,9 @@ export default function Studio() {
     const edits = history.present;
     const { source } = edits;
     const open = Boolean(source);
-    const title = project ?? source?.file.name ?? '';
+    // Undo and redo can bring back another animation, which must not end up in this project file.
+    const inProject = project !== null && project.source === source;
+    const title = inProject ? project.name : source?.file.name ?? '';
     const dirty = open && edits !== saved;
     const defaultName = edits.template ? t.profile.copyName(edits.template.name) : t.profile.name;
     const profileName = edits.profileName.trim() || defaultName;
@@ -148,7 +150,7 @@ export default function Studio() {
         setTimeout(() => old.forEach(url => URL.revokeObjectURL(url)));
         urls.current = next.source ? [next.source.url] : [];
         outputs.current = null;
-        setProject(name);
+        setProject(name !== null && next.source ? { name, source: next.source } : null);
         setHistory(startHistory(next));
         setSaved(next);
         setJustSaved(false);
@@ -177,9 +179,9 @@ export default function Studio() {
         saving.current = true;
         try {
             const bytes = await writeProject({ ...edits, source: source.file, template: edits.template?.bytes ?? null });
-            const result = await call('save', { bytes, name: edits.profileName.trim() || withoutExtension(title), saveAs });
+            const result = await call('save', { bytes, name: edits.profileName.trim() || withoutExtension(title), saveAs: saveAs || !inProject });
             if (!result) return false;
-            setProject(result.name);
+            setProject({ name: result.name, source });
             setRecent(result.recent);
             setSaved(edits);
             setJustSaved(true);
