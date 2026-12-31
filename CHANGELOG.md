@@ -2,6 +2,33 @@
 
 All notable changes to this project are documented in this file. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project uses [Semantic Versioning](https://semver.org/).
 
+## [1.2.0] - 2026-12-31
+
+SD100 Studio now works like a desktop app: one button puts the animation on the keyboard, and your work can be saved, undone and continued later. The player plugin is still 2.2.0, and profiles exported with earlier versions keep working.
+
+### Added
+
+- **Install to keyboard**: checks the player plugin, installs or updates it if needed and hands the profile to Stream Deck, which only asks you to confirm.
+- **No plugin** under **Playback**: cuts the animation into 13 animated WebP pictures that Stream Deck plays by itself, so nothing but the profile has to be installed. The screen and keys are not kept in step this way, and the frame rate is limited to 16 fps; the player plugin remains the default.
+- **Animation page**: without the plugin, the animation can go on a page of your own profile. The keys you have set up there keep their actions and titles and show their part of the animation.
+- Projects: save the source, framing and profile options as a `.sd100` file and continue later. The app asks before it closes or replaces unsaved changes, and lists recent files.
+- Undo and redo for every change.
+- A menu bar, a context menu on the canvas and keyboard shortcuts for all commands.
+- Settings for the language and the export folder, and a user guide (F1).
+- The window size and position are remembered, and the taskbar shows the progress of a conversion.
+
+### Changed
+
+- There is no **Generate** step any more: the animation is converted when you install or export it, and only again after a change.
+- One **Export…** window writes the files you choose to one folder. Existing files are never replaced.
+- The plugin is exported as `com.sd100.screen-player.streamDeckPlugin` instead of a ZIP that has to be extracted.
+- New look in dark grey and blue, with the preview in the centre and all settings on the right.
+- An unreadable GIF is refused when it is opened, not only when it is converted.
+
+### Removed
+
+- The `stream_deck_gifs.zip` output. Export `screen.gif` and `keys.gif` directly.
+
 ## [1.1.0] - 2026-12-31
 
 Adds the animation to profiles you already use, makes profiles from GIFs much smaller, and fixes the screen dropping out when you leave the animation page. Includes sync plugin 2.2.0.
@@ -51,5 +78,6 @@ First release of SD100 Studio: a Windows desktop rework of [Stream Deck GIF Back
 
 - The web version and support for Stream Deck models other than the GALLEON 100 SD.
 
+[1.2.0]: https://github.com/maddoxhuang/galleon-100-sd-studio/compare/v1.1.0...v1.2.0
 [1.1.0]: https://github.com/maddoxhuang/galleon-100-sd-studio/compare/v1.0.0...v1.1.0
 [1.0.0]: https://github.com/maddoxhuang/galleon-100-sd-studio/releases/tag/v1.0.0

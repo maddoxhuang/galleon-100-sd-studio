@@ -6,9 +6,9 @@
 
 **One animation. Screen and keys. One timeline.**<br />
 An offline Windows tool that turns any GIF or WebM into a synchronized animated background<br />
-for the CORSAIR GALLEON 100 SD, exported as a ready-to-import Stream Deck profile.
+for the CORSAIR GALLEON 100 SD and hands it to Stream Deck.
 
-[![Version](https://img.shields.io/badge/version-1.1.0-7c62f5)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-1.2.0-7c62f5)](CHANGELOG.md)
 [![Windows](https://img.shields.io/badge/Windows-10%20%2F%2011%20x64-0078d4)](#get-started)
 [![Stream Deck](https://img.shields.io/badge/Stream%20Deck-7.1%2B-5b45d6)](#install-on-the-galleon)
 [![Electron](https://img.shields.io/badge/Electron-44-47848f)](https://www.electronjs.org/)
@@ -20,16 +20,19 @@ for the CORSAIR GALLEON 100 SD, exported as a ready-to-import Stream Deck profil
 
 ---
 
-![SD100 Studio with the bundled sample loaded and the outputs generated](docs/screenshot.png)
+![SD100 Studio with the bundled sample open](docs/screenshot.png)
 
 ## Features
 
 - **Any GIF or WebM**: any size and any length, with no file size limit. WebM (VP8 or VP9) is converted to GIF at 10, 15, 20, 25 or 30 fps.
-- **Live 720×1280 preview** of the whole device face, with drag, scroll-to-zoom and keyboard framing. Choose *Fill & crop* or *Fit (letterbox)*, and optionally black out everything the hardware does not show.
-- **One-click Stream Deck profile**: the screen and all 12 keys play on one shared timeline, with native dial navigation and a second page that keeps every key free.
-- **Works with your own profile**: add the animation to a copy of a GALLEON profile you already use. Your pages, actions and icons are kept.
-- **Plain GIFs too**: `screen.gif` (720×384) and `keys.gif` (the full 720×1280 canvas), individually or as a ZIP.
-- **Sync plugin and sample animation included**, so nothing has to be downloaded separately.
+- **Install to keyboard**: one button checks the player plugin, updates it if needed and hands the finished profile to Stream Deck.
+- **With or without the plugin**: the player plugin keeps the screen and keys exactly in step. If you would rather not install it, Stream Deck can play the animation by itself, with [some limits](#play-without-the-plugin).
+- **Live 720×1280 preview** of the whole device face, with drag, scroll-to-zoom and keyboard framing. Choose *Fill & crop* or *Black bars*, and optionally black out everything the hardware does not show.
+- **Projects and undo**: save your work as a project, continue later, and step back and forth through your changes.
+- **Made for the keyboard**: the screen and all 12 keys play on one shared timeline with the player plugin, with native dial navigation and a second page that keeps every key free.
+- **Works with your own profile**: add the animation to a copy of a GALLEON profile you already use. Your pages, actions and icons are kept. Without the plugin, keys with your own actions can be [part of the animation](#your-own-keys-on-the-animation).
+- **Plain GIFs too**: `screen.gif` (720×384) and `keys.gif` (the full 720×1280 canvas).
+- **Player plugin and sample animation included**, so nothing has to be downloaded separately.
 - **Fully offline**: everything is processed on your computer, and the app makes no network requests.
 - **English and Simplified Chinese** interface.
 
@@ -38,77 +41,122 @@ for the CORSAIR GALLEON 100 SD, exported as a ready-to-import Stream Deck profil
 > [!NOTE]
 > The Stream Deck app currently has a bug with the GALLEON 100 SD: when an animated GIF is used as a background, the keys do not animate. They stay on a still image.
 
-To work around this, SD100 Studio comes with a small sync plugin, listed in Stream Deck as **GALLEON Screen Player**. The generated profile embeds the whole animation, and the plugin plays it: it decodes each frame and sends the screen and key images straight to the device, so the screen and all 12 keys move together on one timeline. This is why you install the plugin once in addition to importing the profile.
+To work around this, SD100 Studio comes with a small player plugin, listed in Stream Deck as **GALLEON Screen Player**. The generated profile embeds the whole animation, and the plugin plays it: it decodes each frame and sends the screen and key images straight to the device, so the screen and all 12 keys move together on one timeline. This is why the plugin is installed once in addition to the profile.
 
-The plain `screen.gif` and `keys.gif` files are exported as well, but because of this bug they cannot give you animated keys when you set them directly as backgrounds in the Stream Deck app.
+The plain `screen.gif` and `keys.gif` files can be exported as well, but because of this bug they cannot give you animated keys when you set them directly as backgrounds in the Stream Deck app.
+
+### Play without the plugin
+
+Choose **No plugin** under **Keyboard profile → Playback** to do without it. SD100 Studio then cuts the animation into 13 animated WebP pictures, one for the screen and one for each key, and Stream Deck plays them by itself. Installing works with the same button, and there is nothing to install besides the profile.
+
+Stream Deck runs each picture on its own clock, so this has limits that SD100 Studio cannot remove:
+
+| | In sync (player plugin) | No plugin |
+|---|---|---|
+| Screen and keys | Always show the same frame | Keys start later than the screen (0.1 to 1.5 seconds in our tests, more in long animations) and can drift further apart while playing |
+| Frame rate | That of the source | Up to 16 frames per second |
+| Keys on the animation page | Used by the plugin | Free for [your own actions](#your-own-keys-on-the-animation) |
+
+Turning to another page and back starts the animation again. You can switch between both kinds of playback at any time and install the profile again.
 
 ## Get started
 
 1. Download `galleon-100-sd-studio-<version>-windows-x64.exe` from [Releases](https://github.com/maddoxhuang/galleon-100-sd-studio/releases/latest). It is a portable single file; there is nothing to install.
 2. Run it. The EXE is not code-signed, so Windows SmartScreen may warn you the first time; choose **More info → Run anyway**.
-3. Open a GIF or WebM, adjust the framing, click **Generate** and save the profile.
-4. [Install the sync plugin and import the profile](#install-on-the-galleon).
+3. Open a GIF or WebM and adjust the framing.
+4. Click **Install to keyboard** and [confirm in Stream Deck](#install-on-the-galleon).
 
-Requirements: Windows 10 or 11 (x64) and the Stream Deck app 7.1 or later. The interface starts in English; switch to Simplified Chinese from the language menu (🌐) at the right end of the toolbar. The choice is remembered.
+Requirements: Windows 10 or 11 (x64) and the Stream Deck app 7.1 or later. The interface starts in English; switch to Simplified Chinese under **File → Settings…**. The choice is remembered.
 
 ### Workflow
 
-1. **Open a source**: click **Open…**, press Ctrl+O or drop a GIF or WebM anywhere in the window. **Load sample** opens the bundled 720×1280 sample.
+1. **Open a source**: click **Open…**, press Ctrl+O or drop a GIF, a WebM or a project anywhere in the window. **Try the sample** opens the bundled 720×1280 sample.
 2. **Frame it**: the canvas plays a live 720×1280 preview.
-   - Drag to move the image and scroll to zoom.
-   - In the left panel, choose **Fill & crop** or **Fit (letterbox)**, or set zoom and position precisely with the sliders.
-   - **Show screen and keys only** blacks out everything outside the screen and keys. The mask only affects the preview, never the export.
-3. **WebM only: choose a frame rate**. Set **Output frame rate** to 10, 15, 20, 25 or 30 fps (default 20). The whole clip is converted, without audio.
-4. **Profile options** (all optional):
-   - **Profile name** sets the name shown in Stream Deck and the file name.
-   - **Use existing profile…** adds the animation to a copy of one of your profiles; see [Use an existing profile](#use-an-existing-profile).
-5. **Generate**: click **Generate**. A progress bar is shown, and **Cancel** or Esc stops the conversion. The outputs are listed below it, and each **Save…** opens the Windows save dialog. Cancelling a save keeps the result, so you can save it again. If you change the framing, the WebM frame rate or a profile option afterwards, the list shows **Settings changed** until you generate again. Opening a new source clears the previous outputs; if the new file cannot be read, the current source and outputs are kept.
+   - Drag to move the picture and scroll to zoom, or use the sliders under **Framing**.
+   - Choose **Fill & crop** or **Black bars**. A right-click on the canvas offers the same commands.
+   - **View → Show screen and keys only** blacks out everything outside the screen and keys. The mask only affects the preview, never the export.
+   - Every change can be undone with Ctrl+Z.
+3. **WebM only: choose a frame rate**. Set **Frame rate** to 10, 15, 20, 25 or 30 fps (default 20). The whole video is converted, without audio.
+4. **Keyboard profile** (optional): **Profile name** sets the name shown in Stream Deck, **Playback** chooses between the player plugin and [no plugin](#play-without-the-plugin), and **Based on** adds the animation to a copy of one of your profiles; see [Use an existing profile](#use-an-existing-profile).
+5. **Install to keyboard**, or press Ctrl+E to **export** files to a folder. There is no separate conversion step: the animation is converted when it is needed, with the progress in the window and on the taskbar, and an unchanged animation is not converted twice. You can cancel at any time.
+
+### Projects
+
+**File → Save** writes a `.sd100` project with your framing, profile options and copies of the source and of the profile you chose, so it still opens when the originals have moved. Recent files are listed on the start page and in the File menu. The app asks before it closes or replaces a document with unsaved changes. Windows does not know the file type, because the app is portable: open projects from the app or drop them on its window.
 
 ### Use an existing profile
 
 1. In the Stream Deck app, export your GALLEON profile to a `.streamDeckProfile` file.
-2. In SD100 Studio, click **Use existing profile…** and choose that file (up to 512 MB). The panel shows what will happen:
+2. In SD100 Studio, click **Choose…** under **Based on** and pick that file (up to 512 MB). The panel shows what will happen:
    - A profile without an SD100 Studio animation keeps all its pages and gets an animation page at the end. If no page leads there yet, page navigation is added to the empty left dial of the page next to it.
-   - A profile that already has a synchronized animation gets the new one in its place.
-3. Click **Generate**, save the profile and import it as usual. It is a new profile: your original file and the profile in Stream Deck are not changed.
+   - A profile that already has an SD100 Studio animation gets the new one in its place, with or without the plugin.
+3. Install or export as usual. The result is a new profile: your original file and the profile in Stream Deck are not changed.
+
+#### Your own keys on the animation
+
+With **No plugin**, the animated keys can do something:
+
+1. In the Stream Deck app, set up the keys on a page of your GALLEON profile and export the profile. Any action works, also those of other plugins.
+2. In SD100 Studio, choose the profile under **Based on**, set **Playback** to **No plugin** and pick the page under **Animation page**. **New page** adds a page for the animation instead and leaves yours alone.
+3. Install or export.
+
+The keys keep their actions, settings and titles, and the page keeps its name and dials. The animation replaces the screen background and the icons of all keys on that page, also icons that change with the state of an action; use titles to tell the keys apart. Keys without an action are filled with the animation. An animation page made by SD100 Studio works the same way: put your actions on it in Stream Deck, export it and choose it under **Based on**.
+
+If you change such a profile back to **In sync**, your keys keep their actions but show their standard icon, and the top-left key has to be free for the plugin.
+
+#### Limits
 
 A layout that cannot be reused safely, for example one with two animations or with the left dial needed for navigation already in use, is rejected with an explanation.
 
 > [!WARNING]
-> The copy contains all actions of the original profile, including their settings. Do not share it publicly.
+> The copy contains all actions of the original profile, including their settings, and so does a project that is based on it. Do not share them publicly.
 
 ## Keyboard shortcuts
 
 | Shortcut | Action |
 |----------|--------|
-| Ctrl+O | Open a GIF or WebM |
-| Ctrl+N | New: clear the current source and outputs |
-| Esc | Cancel a running conversion |
+| Ctrl+O | Open a GIF, a WebM or a project |
+| Ctrl+N | New |
+| Ctrl+S / Ctrl+Shift+S | Save the project / save it under another name |
+| Ctrl+I | Install to keyboard |
+| Ctrl+E | Export |
+| Ctrl+Z / Ctrl+Y | Undo / redo |
+| Ctrl+1 / Ctrl+2 | Fill & crop / black bars |
+| Ctrl+0 | Reset the framing |
+| Ctrl+, | Settings |
+| F1 | User guide |
+| Alt or F10 | Move to the menu bar |
 
 With the canvas focused:
 
 | Key | Action |
 |-----|--------|
-| Arrow keys | Move the image by 8 px (40 px with Shift) |
+| Arrow keys | Move the picture by 8 px (40 px with Shift) |
 | `+` / `-` | Zoom in or out |
 | `0` | Reset the zoom to 100% |
 
 ## Install on the GALLEON
 
-1. In the right panel, save **Sync plugin** (`GALLEON_Screen_Player_v2_2_0.zip`) and extract it. Double-click `com.sd100.screen-player.streamDeckPlugin` inside to install or update the plugin. The ZIP also contains a `README.txt` with these instructions. Do this before importing a profile: profiles from this version need plugin 2.2.0 or later. Profiles exported with SD100 Studio 1.0.0 keep working after the update.
-2. In the Stream Deck app, import the generated profile under **Profiles → Import** and switch to it.
+1. Click **Install to keyboard**. If the player plugin is missing or older than the one in the app, Stream Deck asks whether to install it: click **Install** there. SD100 Studio notices when the plugin is ready and continues by itself. This step is left out with **No plugin**.
+2. Stream Deck then opens the finished profile. Choose the GALLEON 100 SD and confirm the import. If the animation does not appear, switch to the new profile.
 3. The animation is embedded in the profile, so SD100 Studio can be closed during playback. The Stream Deck app must keep running.
+
+Stream Deck never replaces a profile. When you install one again, it adds a copy, with "copy" after the name; delete the old one in Stream Deck if you no longer need it.
+
+To install on another computer, export **Stream Deck profile** and **Player plugin**; a profile made with **No plugin** needs only itself. There, double-click `com.sd100.screen-player.streamDeckPlugin` first and then the profile. Profiles from this version need plugin 2.2.0 or later; profiles exported with SD100 Studio 1.0.0 and 1.1.0 keep working.
 
 ## Outputs
 
-Every frame is composited first, then scaled onto the **720×1280** master canvas with the same crop settings. GIFs keep their original frame delays. WebM is sampled at the chosen frame rate, and the total duration is kept to within the 10 ms resolution of GIF timing.
+Every frame is composited first, then scaled onto the **720×1280** master canvas with the same crop settings. GIFs keep their original frame delays. WebM is sampled at the chosen frame rate, and the total duration is kept to within the 10 ms resolution of GIF timing. The pictures for playback without the plugin are timed to the 64 Hz clock that Stream Deck draws on, which keeps the original speed.
 
 | File | Contents |
 |------|----------|
-| `GALLEON_100_SD_Background.streamDeckProfile`, or your own profile name | Recommended. Screen and 12 keys animated in sync, native dial page navigation and a Functions page |
+| `GALLEON 100 SD Background.streamDeckProfile`, or your own profile name | Recommended. Screen and 12 keys animated in sync, native dial page navigation and a Functions page |
 | `screen.gif` | The 720×384 screen, from (0, 0) on the master canvas |
 | `keys.gif` | The full 720×1280 master canvas: the screen, the 48 px hidden band below it and all key gaps. It is not a compact 480×640 grid |
-| `stream_deck_gifs.zip` | `screen.gif` and `keys.gif` |
+| `com.sd100.screen-player.streamDeckPlugin` | The player plugin, for a computer without SD100 Studio |
+
+Existing files are never replaced: a second `screen.gif` becomes `screen (1).gif`. The export folder is remembered.
 
 Key positions on the master canvas, numbered left to right, top to bottom:
 
@@ -121,18 +169,18 @@ Key positions on the master canvas, numbered left to right, top to bottom:
 
 The drawable hardware sizes (720×384 for the screen, 160×160 per key) follow the [galdeck HID implementation](https://docs.rs/galdeck/latest/galdeck/). The master canvas and the positions above are this tool's own export layout.
 
-## Profile and sync plugin
+## Profile and player plugin
 
 A new profile has two pages:
 
-- **Animation page**: all 12 keys use the plugin's **GALLEON Synchronized Background** action. Pressing them does nothing.
+- **Animation page**: all 12 keys use the plugin's **GALLEON Synchronized Background** action. Pressing them does nothing. With **No plugin** they use Stream Deck's own **Go to Page** action, which leads to the page that is already open, with an animated icon, until you give them [your own actions](#your-own-keys-on-the-animation).
 - **Functions page**: all 12 keys are free for your own actions.
 
-Unless you enter a profile name, names follow the interface language when you click **Generate**. In English, the profile and its animation page are both named `GALLEON 100 SD Background` and the second page `Functions`; with the Chinese interface they get Simplified Chinese names.
+Unless you enter a profile name, names follow the interface language. In English, the profile and its animation page are both named `GALLEON 100 SD Background` and the second page `Functions`; with the Chinese interface they get Simplified Chinese names.
 
 On both pages the left dial uses the native Stream Deck **Action Trigger**: turn counterclockwise for the previous page or clockwise for the next page, and press it to return to the animation page (`PageIndex: 0`). No key is used for navigation. When you add pages, copy the left-dial action to them. This Action Trigger setup (Previous Page, Go to Page and Next Page, in that order) is copied from the GALLEON default profile that ships with Stream Deck 7.4; see Elgato's [Action Trigger guide](https://help.elgato.com/hc/en-us/articles/29655069662609-Elgato-Stream-Deck-Action-Trigger).
 
-How playback works:
+How playback works with the plugin:
 
 - The top-left main key embeds the animation, so playback does not depend on the original file. For a GIF source this is the original picture data together with your framing, which the plugin applies during playback. The profile file is therefore about as large as the GIF. Comments and other metadata in the GIF are left out.
 - WebM sources and GIFs that are too demanding to scale during playback (more than 1.8 million pixels per frame or 8 million pixels per second) are embedded as a finished 720×1280 GIF, which can be much larger than the source.
@@ -151,8 +199,8 @@ Notes:
 
 - On the animation page, keep the top-left main key (it stores the animation) and the left-dial navigation, and leave the rest of the screen empty. Full-screen rendering covers the dial's static icon, but the dial still works.
 - If you replace one of the animated keys with another action, that key shows the new action and no longer plays the synchronized animation.
-- The profile's device model is `GRETSCH`, verified against `Galleon100SD_winDefault.streamDeckProfile` from Stream Deck 7.4. Export only includes your own pages and actions when you choose **Use existing profile…**.
-- Profiles made with pre-release builds (plain GIF backgrounds, or four screen regions with plugin 1.x) keep playing the old way after you install this plugin; generate them again to get synchronized playback.
+- The profile's device model is `GRETSCH`, verified against `Galleon100SD_winDefault.streamDeckProfile` from Stream Deck 7.4. Export only includes your own pages and actions when you choose a profile under **Based on**.
+- Profiles made with pre-release builds (plain GIF backgrounds, or four screen regions with plugin 1.x) keep playing the old way after you install this plugin; install the animation again to get synchronized playback.
 - Actual alignment and USB display latency have to be checked on a real device.
 
 The plugin source is in `streamdeck-plugin/`. Stream Deck provides the Node.js 24 runtime, and the Windows x64 native dependencies (`node-hid`, `sharp`) are bundled in the `.streamDeckPlugin` package.
@@ -167,7 +215,7 @@ Requires Windows x64 and Node.js 24.
 
 ```powershell
 npm ci
-npm run desktop:build   # build the sync plugin and the desktop app
+npm run desktop:build   # build the player plugin and the desktop app
 npm run desktop:start   # open the desktop window
 npm run desktop:dist    # build the portable EXE into release/
 ```
@@ -179,10 +227,11 @@ npm run desktop:dist    # build the portable EXE into release/
 ## Security and privacy
 
 - The interface is served from the app's internal `sd100://` protocol; no local network port is opened.
-- The renderer runs sandboxed with context isolation and no Node.js access, and all HTTP(S) requests are blocked.
-- The app only reads files you open or choose. An existing profile is copied in memory, and the save dialog refuses to overwrite the original.
-- The app never opens external links or new windows. The only setting it writes is the interface language, in `%APPDATA%\SD100 Studio\settings.json`. That folder also holds Electron's cache; delete it to reset the app.
-- Third-party license notices are generated at build time into `THIRD-PARTY-LICENSES.txt`, which is packed inside the app (`resources/app.asar`). The sync plugin's `.streamDeckPlugin` package contains its own copy.
+- The renderer runs sandboxed with context isolation and no Node.js access, and all HTTP(S) requests are blocked. It can only ask the main process for a fixed list of actions.
+- The app only reads files you open, choose or drop, and the version of the installed player plugin. Existing profiles are never changed.
+- A project contains a copy of its source, and of the profile it is based on.
+- The app never opens external links or new windows. Settings (language, export folder, recent files, window position) are kept in `%APPDATA%\SD100 Studio\settings.json`. That folder also holds Electron's cache and the last files handed to Stream Deck, which are removed at the next start; delete it to reset the app.
+- Third-party license notices are generated at build time into `THIRD-PARTY-LICENSES.txt`, which is packed inside the app (`resources/app.asar`). The player plugin's `.streamDeckPlugin` package contains its own copy.
 
 ## Credits and license
 
