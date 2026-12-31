@@ -53,7 +53,7 @@ async function main() {
         recursive: true,
         filter: source => path.basename(path.dirname(source)) !== 'plugins' || path.basename(source) === installer,
     });
-    for (const file of ['main.cjs', 'protocol.cjs', 'settings.cjs', 'icon.ico']) {
+    for (const file of ['main.cjs', 'preload.cjs', 'protocol.cjs', 'settings.cjs', 'files.cjs', 'streamdeck.cjs', 'icon.ico']) {
         await fs.copyFile(path.join(root, 'desktop', file), path.join(output, file));
     }
     await fs.copyFile(path.join(root, 'desktop', 'index.html'), path.join(webOutput, 'index.html'));

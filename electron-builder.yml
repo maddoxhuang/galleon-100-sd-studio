@@ -5,8 +5,11 @@ directories:
   output: build/release
 files:
   - main.cjs
+  - preload.cjs
   - protocol.cjs
   - settings.cjs
+  - files.cjs
+  - streamdeck.cjs
   - icon.ico
   - package.json
   - LICENSE

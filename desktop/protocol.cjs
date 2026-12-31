@@ -2,8 +2,8 @@
 const path = require('node:path');
 
 const APP_ORIGIN = 'sd100://app';
-// The renderer PUTs the chosen language here; see LANGUAGE_ENDPOINT in src/i18n/messages.tsx.
-const LANGUAGE_PATH = '/__app/language';
+// Serves a file the user chose, under a random id; see grant() in desktop/main.cjs.
+const FILE_PATH = '/__app/file/';
 // Keep in sync with HTML_LANG in src/i18n/messages.tsx.
 const LANGUAGE_TAGS = { en: 'en', zh: 'zh-CN' };
 const DEFAULT_LANGUAGE = 'en';
@@ -60,6 +60,6 @@ function localizeIndex(html, language) {
 }
 
 module.exports = {
-    APP_ORIGIN, CONTENT_SECURITY_POLICY, LANGUAGE_PATH, DEFAULT_LANGUAGE,
+    APP_ORIGIN, CONTENT_SECURITY_POLICY, FILE_PATH, DEFAULT_LANGUAGE,
     resolveAppFile, isAppUrl, parseLanguage, localizeIndex,
 };
