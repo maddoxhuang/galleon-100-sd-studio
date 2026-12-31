@@ -1,477 +1,462 @@
-import { useCallback, useEffect, useEffectEvent, useRef, useState, type ChangeEvent, type DragEvent, type MouseEvent } from 'react';
-import { generateOutputs, type ConversionProgress } from '@/utils/conversion';
-import { loadVideo } from '@/utils/videoSource';
-import { inspectProfileTemplate } from '@/utils/exportProfile';
-import { DEFAULT_WEBM_FPS, WEBM_FRAME_RATES, getMediaKind, type MediaKind } from '@/lib/media';
-import { DEFAULT_CROP, type CropSettings } from '@/lib/gifCrop';
-import { GALLEON_CANVAS } from '@/lib/layouts';
+import { useCallback, useEffect, useEffectEvent, useRef, useState, type DragEvent, type MouseEvent, type ReactNode } from 'react';
+import { DEFAULT_CROP } from '@/lib/gifCrop';
+import { DEFAULT_WEBM_FPS, getMediaKind, type MediaKind } from '@/lib/media';
+import { call, readChosen, type ChosenFile, type RecentFile } from '@/lib/bridge';
 import screenPlayer from '@/lib/screenPlayer.json';
-import { HTML_LANG, LANGUAGES, LANGUAGE_ENDPOINT, MESSAGES, languageFromTag, type Language, type NoticeKey } from '@/i18n/messages';
+import { HTML_LANG, MESSAGES, languageFromTag, noticeFor, type Language, type NoticeKey } from '@/i18n/messages';
 import { MessagesContext } from '@/i18n/context';
+import { generateOutputs, type ConversionProgress, type Outputs } from '@/utils/conversion';
+import { loadVideo } from '@/utils/videoSource';
+import { inspectProfileTemplate } from '@/utils/importProfile';
+import { isCurrentPlugin, shortVersion } from '@/utils/plugin';
+import { isProject, readProject, writeProject } from '@/utils/project';
+import { change, redo, startHistory, undo, type History } from '@/utils/history';
 import CropPreview from './CropPreview';
-import CropControls from './CropControls';
-import ExportPanel, { PROFILE_FILENAME, type ExportResults } from './ExportPanel';
-import {
-    AlertIcon, CloseIcon, FilmIcon, FolderOpenIcon, GalleonMark, GlobeIcon, ImageIcon, NewIcon, PauseIcon, PlayIcon, SampleIcon,
-} from './Icons';
+import PropertiesPanel, { type Edits } from './PropertiesPanel';
+import { AboutDialog, ExportDialog, GuideDialog, InstallDialog, SettingsDialog, type KeyboardState } from './Dialogs';
+import { ContextMenu, MenuBar, type MenuCommand, type MenuEntry } from './Menu';
+import { AlertIcon, CloseIcon, ExportIcon, FolderOpenIcon, GalleonMark, PauseIcon, PlayIcon, ProfileIcon, RedoIcon, SaveIcon, UndoIcon } from './Icons';
 
 const SAMPLE = { url: '/sample/sample_720x1280.gif', name: 'sample_720x1280.gif' };
-const ACCEPT = '.gif,.webm,image/gif,video/webm';
 
-type SourceImage = { file: File; url: string; kind: MediaKind; width: number; height: number; duration?: number };
-// Notices keep a message key, so switching the language also translates an open notice.
-type Notice = { tone: 'error' | 'info'; key: NoticeKey };
+interface Source { file: File; url: string; kind: MediaKind; width: number; height: number; duration?: number }
+interface Document { source: Source; title: string }
+type OpenDialog = 'export' | 'install' | 'settings' | 'guide' | 'about';
+type CommandId = 'new' | 'open' | 'sample' | 'save' | 'saveAs' | 'export' | 'settings' | 'exit' | 'undo' | 'redo' | 'fill' | 'fit'
+    | 'reset' | 'hardware' | 'play' | 'install' | 'useProfile' | 'newProfile' | 'guide' | 'about';
 
-const formatSize = (bytes: number) => bytes >= 1024 * 1024
-    ? `${(bytes / 1024 / 1024).toFixed(1)} MB`
-    : `${Math.max(1, Math.round(bytes / 1024))} KB`;
-
-const settingsKey = (source: SourceImage | null, crop: CropSettings, fps: number) =>
-    source ? [source.url, crop.fit, crop.zoom, crop.panX, crop.panY, source.kind === 'webm' ? fps : ''].join('|') : '';
-
-const revokeResults = (results: ExportResults) => {
-    for (const url of [results.zipUrl, results.profileUrl, ...results.backgrounds.map(file => file.url)]) {
-        URL.revokeObjectURL(url);
-    }
+const SHORTCUTS: Record<string, CommandId> = {
+    'Ctrl+N': 'new', 'Ctrl+O': 'open', 'Ctrl+S': 'save', 'Ctrl+Shift+S': 'saveAs', 'Ctrl+E': 'export', 'Ctrl+,': 'settings',
+    'Ctrl+Z': 'undo', 'Ctrl+Y': 'redo', 'Ctrl+Shift+Z': 'redo', 'Ctrl+1': 'fill', 'Ctrl+2': 'fit', 'Ctrl+0': 'reset',
+    'Ctrl+I': 'install', F1: 'guide',
 };
+// The first key of a command is the one its menu shows. Windows itself handles Alt+F4.
+const SHORTCUT_OF: Partial<Record<CommandId, string>> = { exit: 'Alt+F4' };
+for (const [keys, id] of Object.entries(SHORTCUTS)) SHORTCUT_OF[id] ??= keys;
+
+const newEdits = (): Edits => ({ crop: { ...DEFAULT_CROP }, fps: DEFAULT_WEBM_FPS, profileName: '', playback: 'plugin', template: null });
+const withoutExtension = (name: string) => name.replace(/\.[^.]+$/, '');
+
+const unsupportedFile = () => Object.assign(new Error('Unsupported file'), { code: 'unsupported-file' });
+
+/** Decodes the first picture, so a damaged file is refused before it replaces the open one. */
+async function loadSource(file: File, signal: AbortSignal): Promise<Source> {
+    const kind = getMediaKind(file);
+    if (!kind) throw unsupportedFile();
+    const url = URL.createObjectURL(file);
+    try {
+        if (kind === 'webm') {
+            const video = await loadVideo(url, signal);
+            const { width, height, duration } = video;
+            video.dispose();
+            signal.throwIfAborted();
+            return { file, url, kind, width, height, duration };
+        }
+        const image = new Image();
+        const cancel = () => image.removeAttribute('src');
+        signal.addEventListener('abort', cancel, { once: true });
+        image.src = url;
+        try { await image.decode(); }
+        catch { throw Object.assign(new Error('Unreadable GIF'), { code: 'gif-unreadable' }); }
+        finally { signal.removeEventListener('abort', cancel); }
+        signal.throwIfAborted();
+        return { file, url, kind, width: image.naturalWidth, height: image.naturalHeight };
+    } catch (error) {
+        URL.revokeObjectURL(url);
+        throw error;
+    }
+}
+
+function ToolButton({ command, children }: { command: MenuCommand; children: ReactNode }) {
+    const name = command.label.replace('…', '');
+    return (
+        <button type="button" className="tool-button" onClick={command.run} disabled={command.disabled}
+            aria-label={name} title={command.shortcut ? `${name} (${command.shortcut})` : name}>{children}</button>
+    );
+}
 
 export default function Studio() {
     // main.cjs serves the page with the saved language in <html lang>.
     const [language, setLanguage] = useState<Language>(() => languageFromTag(document.documentElement.lang));
-    const [sourceImage, setSourceImage] = useState<SourceImage | null>(null);
+    const [version, setVersion] = useState('');
+    const [exportFolder, setExportFolder] = useState('');
+    const [recent, setRecent] = useState<RecentFile[]>([]);
+    const [keyboard, setKeyboard] = useState<KeyboardState | null>(null);
+
+    const [doc, setDoc] = useState<Document | null>(null);
+    const [history, setHistory] = useState<History<Edits>>(() => startHistory(newEdits()));
+    // The settings as they were last opened or saved.
+    const [saved, setSaved] = useState<Edits>(history.present);
+    const [justSaved, setJustSaved] = useState(false);
+
     const [isLoading, setIsLoading] = useState(false);
-    const loading = useRef<AbortController | null>(null);
-    const [profileName, setProfileName] = useState('');
-    const [template, setTemplate] = useState<(Awaited<ReturnType<typeof inspectProfileTemplate>> & { bytes: ArrayBuffer; id: number }) | null>(null);
     const [picking, setPicking] = useState(false);
-    const selection = useRef(0);
-    const [videoFps, setVideoFps] = useState<number>(DEFAULT_WEBM_FPS);
-    const [progress, setProgress] = useState<ConversionProgress | null>(null);
-    const [crop, setCrop] = useState<CropSettings>({ ...DEFAULT_CROP });
-    const [notice, setNotice] = useState<Notice | null>(null);
-    const [isProcessing, setIsProcessing] = useState(false);
-    const [isDragOver, setIsDragOver] = useState(false);
+    const [notice, setNotice] = useState<NoticeKey | null>(null);
+    const [dialog, setDialog] = useState<OpenDialog | null>(null);
+    const [contextMenu, setContextMenu] = useState<{ x: number; y: number } | null>(null);
     const [playing, setPlaying] = useState(true);
     const [hardwarePreview, setHardwarePreview] = useState(false);
-    const [results, setResults] = useState<(ExportResults & { key: string }) | null>(null);
-    const [pluginUrl, setPluginUrl] = useState('');
-    const [pluginDownloadFailed, setPluginDownloadFailed] = useState(false);
-    const [isDownloadingPlugin, setIsDownloadingPlugin] = useState(false);
-    const processingAbort = useRef<AbortController | null>(null);
-    const pluginDownloadAbort = useRef<AbortController | null>(null);
-    const fileInputRef = useRef<HTMLInputElement>(null);
+    const [isDragOver, setIsDragOver] = useState(false);
+
+    const loading = useRef<AbortController | null>(null);
+    const saving = useRef(false);
     const dragDepth = useRef(0);
+    const outputs = useRef<{ key: unknown[]; value: Outputs } | null>(null);
 
     const t = MESSAGES[language];
-    const file = sourceImage?.file;
-    const currentKey = JSON.stringify([settingsKey(sourceImage, crop, videoFps), profileName.trim(), template?.id]);
-    const canGenerate = Boolean(file && !isLoading && !picking);
-    const reportError = (error: unknown, fallback: NoticeKey) => {
-        const code = (error as { code?: unknown })?.code;
-        const key = typeof code === 'string' && Object.hasOwn(t.notices, code) ? code as NoticeKey : fallback;
-        setNotice({ tone: 'error', key });
-    };
+    const edits = history.present;
+    const source = doc?.source;
+    const dirty = Boolean(doc && edits !== saved);
+    const defaultName = edits.template ? t.profile.copyName(edits.template.name) : t.profile.name;
+    const profileName = edits.profileName.trim() || defaultName;
 
-    useEffect(() => () => {
-        loading.current?.abort();
-        processingAbort.current?.abort();
-        pluginDownloadAbort.current?.abort();
+    useEffect(() => {
+        void call('state').then(state => {
+            setVersion(state.version);
+            setExportFolder(state.exportFolder);
+            setRecent(state.recent);
+        });
     }, []);
-    useEffect(() => () => { if (sourceImage) URL.revokeObjectURL(sourceImage.url); }, [sourceImage]);
-    useEffect(() => () => { if (results) revokeResults(results); }, [results]);
-    useEffect(() => () => { if (pluginUrl) URL.revokeObjectURL(pluginUrl); }, [pluginUrl]);
+    // The plugin may be installed or removed in Stream Deck while this window is in the background.
+    useEffect(() => {
+        const check = () => void call('keyboard', screenPlayer.pluginUUID).then(setKeyboard, () => {});
+        check();
+        window.addEventListener('focus', check);
+        return () => window.removeEventListener('focus', check);
+    }, []);
+    useEffect(() => () => loading.current?.abort(), []);
+    useEffect(() => () => { if (source) URL.revokeObjectURL(source.url); }, [source]);
+    useEffect(() => { void call('document', { title: doc?.title ?? '', dirty }); }, [doc, dirty]);
 
-    const changeLanguage = (next: Language) => {
-        setLanguage(next);
-        document.documentElement.lang = HTML_LANG[next];
-        void fetch(LANGUAGE_ENDPOINT, { method: 'PUT', body: next }).catch(() => {});
+    const edit = (patch: Partial<Edits>, group: string) => {
+        setHistory(current => change(current, { ...current.present, ...patch }, group, Date.now()));
+        setJustSaved(false);
     };
 
-    const pickTemplate = async () => {
-        if (isProcessing || picking) return;
-        const id = ++selection.current;
-        setPicking(true);
+    const show = (next: Document | null, nextEdits: Edits) => {
+        outputs.current = null;
+        setDoc(next);
+        setHistory(startHistory(nextEdits));
+        setSaved(nextEdits);
+        setJustSaved(false);
+        setNotice(null);
+        setPlaying(true);
+    };
+
+    const save = async (saveAs = false): Promise<boolean> => {
+        if (!doc || saving.current) return false;
+        saving.current = true;
         try {
-            const response = await fetch('/__app/profile', { method: 'POST' });
-            if (response.status === 204) return;
-            if (!response.ok) throw new Error('Profile unavailable');
-            const bytes = await response.arrayBuffer();
-            const info = await inspectProfileTemplate(bytes);
-            if (selection.current !== id) return;
-            setTemplate({ ...info, bytes, id });
+            const bytes = await writeProject({ ...edits, source: doc.source.file, template: edits.template?.bytes ?? null });
+            const result = await call('save', { bytes, name: edits.profileName.trim() || withoutExtension(doc.title), saveAs });
+            if (!result) return false;
+            setDoc({ ...doc, title: result.name });
+            setRecent(result.recent);
+            setSaved(edits);
+            setJustSaved(true);
             setNotice(null);
+            return true;
         } catch (error) {
-            if (selection.current === id) reportError(error, 'profile-invalid');
+            setNotice(noticeFor(error, 'save-failed'));
+            return false;
         } finally {
-            if (selection.current === id) setPicking(false);
+            saving.current = false;
         }
     };
 
-    const selectFile = async (input?: File) => {
-        if (processingAbort.current) return;
+    /** Whether the open document may be replaced. */
+    const mayDiscard = async () => {
+        if (!dirty) return true;
+        const answer = await call('confirm-discard');
+        return answer === 'save' ? save() : answer === 'discard';
+    };
+
+    const openFile = async (choose: () => Promise<ChosenFile | File | null>, fallback: NoticeKey = 'open-failed') => {
+        if (dialog || saving.current) return;
         loading.current?.abort();
         const controller = new AbortController();
         const { signal } = controller;
         loading.current = controller;
-        setIsLoading(true);
-        setNotice(null);
-        let url: string | undefined;
-        let fallback: NoticeKey = 'sample-failed';
         try {
-            let selected = input;
-            if (!selected) {
-                const response = await fetch(SAMPLE.url, { signal });
-                if (!response.ok) throw new Error('Missing sample');
-                selected = new File([await response.blob()], SAMPLE.name, { type: 'image/gif' });
+            const chosen = await choose();
+            if (!chosen || signal.aborted) return;
+            // Nobody should decide about unsaved changes for a file that cannot be opened anyway.
+            if (!isProject(chosen.name) && !getMediaKind({ name: chosen.name, type: chosen instanceof File ? chosen.type : '' })) throw unsupportedFile();
+            if (!await mayDiscard() || signal.aborted) return;
+            setNotice(null);
+            setIsLoading(true);
+            const file = chosen instanceof File ? chosen : await readChosen(chosen);
+            let media = file;
+            const nextEdits = newEdits();
+            if (isProject(file.name)) {
+                const { source: original, template, ...settings } = await readProject(await file.arrayBuffer());
+                media = original;
+                Object.assign(nextEdits, settings);
+                if (template) nextEdits.template = { ...await inspectProfileTemplate(template), bytes: template };
             }
-            signal.throwIfAborted();
-            const kind = getMediaKind(selected);
-            if (!kind) { setNotice({ tone: 'error', key: 'unsupported-file' }); return; }
-            url = URL.createObjectURL(selected);
-            let next: SourceImage;
-            if (kind === 'gif') {
-                fallback = 'gif-unreadable';
-                const img = new Image();
-                const cancel = () => img.removeAttribute('src');
-                signal.addEventListener('abort', cancel, { once: true });
-                img.src = url;
-                try { await img.decode(); }
-                finally { signal.removeEventListener('abort', cancel); }
-                if (!img.naturalWidth || !img.naturalHeight) throw new Error('Empty image');
-                next = { file: selected, url, kind, width: img.naturalWidth, height: img.naturalHeight };
-            } else {
-                fallback = 'webm-unreadable';
-                const video = await loadVideo(url, signal);
-                next = { file: selected, url, kind, width: video.width, height: video.height, duration: video.duration };
-                video.dispose();
-            }
-            signal.throwIfAborted();
-            setSourceImage(next);
-            url = undefined;
-            setResults(null);
-            setCrop({ ...DEFAULT_CROP });
-            setProgress(null);
-            setPlaying(true);
+            const loaded = await loadSource(media, signal);
+            show({ source: loaded, title: file.name }, nextEdits);
+            setRecent(await call('opened', chosen instanceof File ? undefined : chosen.id));
         } catch (error) {
-            if (!signal.aborted) reportError(error, fallback);
+            if (!signal.aborted) setNotice(noticeFor(error, fallback));
         } finally {
-            if (url) URL.revokeObjectURL(url);
             if (loading.current === controller) {
                 loading.current = null;
                 setIsLoading(false);
             }
         }
     };
-
-    const openFilePicker = () => {
-        if (!isProcessing) fileInputRef.current?.click();
-    };
-
-    const handleFileChange = (event: ChangeEvent<HTMLInputElement>) => {
-        const selected = event.target.files?.[0];
-        // Clear the value so choosing the same file again still reloads it.
-        event.target.value = '';
-        if (selected) selectFile(selected);
-    };
-
-    const reset = () => {
-        if (isProcessing) return;
+    const openSample = () => openFile(async () => {
+        const response = await fetch(SAMPLE.url);
+        if (!response.ok) throw new Error('Missing sample');
+        return new File([await response.blob()], SAMPLE.name, { type: 'image/gif' });
+    }, 'sample-failed');
+    const openRecent = (index: number) => openFile(async () => {
+        const chosen = await call('open-recent', index);
+        if (!chosen) {
+            setNotice('recent-missing');
+            setRecent((await call('state')).recent);
+        }
+        return chosen;
+    });
+    const newDocument = async () => {
+        if (!await mayDiscard()) return;
         loading.current?.abort();
-        loading.current = null;
-        setIsLoading(false);
-        selection.current++;
-        setPicking(false);
-        setProfileName('');
-        setTemplate(null);
-        setSourceImage(null);
-        setResults(null);
-        setCrop({ ...DEFAULT_CROP });
-        setProgress(null);
-        setNotice(null);
-        setPlaying(true);
+        await call('new');
+        show(null, newEdits());
     };
 
-    const cancelProcessing = () => processingAbort.current?.abort();
-
-    const generate = async () => {
-        if (isProcessing || isLoading || picking) return;
-        if (!file || sourceImage?.file !== file) {
-            setNotice({ tone: 'error', key: 'open-first' });
-            return;
-        }
-        setIsProcessing(true);
-        setProgress(null);
-        setNotice(null);
-        const controller = new AbortController();
-        processingAbort.current = controller;
-        const key = currentKey;
+    const pickTemplate = async () => {
+        if (!doc || picking) return;
+        setPicking(true);
         try {
-            const customName = profileName.trim();
-            const name = customName || (template ? t.profile.copyName(template.name) : t.profile.name);
-            const { backgrounds, zip, profile } = await generateOutputs(file, crop, {
-                fps: videoFps, signal: controller.signal, onProgress: setProgress,
-                profileName: name, functionsPageName: t.profile.functionsPage, template: template?.bytes,
-            });
-            controller.signal.throwIfAborted();
-            const base = name.replace(/[<>:"/\\|?*]/g, '_').replace(/[. ]+$/, '') || 'GALLEON';
-            const safe = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(base) ? '_' + base : base;
-            setResults({
-                key,
-                profileFilename: customName || template ? safe + '.streamDeckProfile' : PROFILE_FILENAME,
-                backgrounds: backgrounds.map(tile => ({
-                    name: `${tile.name}.gif`,
-                    url: URL.createObjectURL(new Blob([new Uint8Array(tile.buffer)], { type: 'image/gif' })),
-                    width: tile.width,
-                    height: tile.height,
-                })),
-                zipUrl: URL.createObjectURL(zip),
-                profileUrl: URL.createObjectURL(profile),
-            });
-        } catch (err: unknown) {
-            if (controller.signal.aborted) {
-                setNotice({ tone: 'info', key: 'cancelled' });
-                return;
-            }
-            reportError(err, 'generate-failed');
+            const chosen = await call('pick-profile');
+            if (!chosen) return;
+            const bytes = await (await readChosen(chosen)).arrayBuffer();
+            edit({ template: { ...await inspectProfileTemplate(bytes), bytes } }, 'template');
+            setNotice(null);
+        } catch (error) {
+            setNotice(noticeFor(error, 'profile-invalid'));
         } finally {
-            processingAbort.current = null;
-            setIsProcessing(false);
+            setPicking(false);
         }
     };
 
-    const downloadScreenPlugin = async (event: MouseEvent<HTMLAnchorElement>) => {
-        if (pluginUrl) return;
+    const build = async (signal: AbortSignal, onProgress: (progress: ConversionProgress) => void, backgrounds = false) => {
+        if (!source) throw new Error('No animation is open.');
+        const { crop, fps, template, playback } = edits;
+        const key = [source, crop, source.kind === 'webm' && fps, profileName, template, playback, language];
+        const last = outputs.current;
+        if (last?.key.every((value, index) => value === key[index]) && (!backgrounds || last.value.backgrounds.length)) return last.value;
+        try {
+            const value = await generateOutputs(source.file, crop, {
+                fps, profileName, functionsPageName: t.profile.functionsPage, playback, backgrounds, template: template?.bytes, signal,
+                onProgress: progress => {
+                    onProgress(progress);
+                    // Converting takes most of the time; packing fills the last tenth.
+                    const part = progress.completed / progress.total;
+                    void call('progress', progress.stage === 'packing' ? 0.9 + part * 0.1 : part * 0.9);
+                },
+            });
+            outputs.current = { key, value };
+            return value;
+        } finally {
+            void call('progress', null);
+        }
+    };
+
+    const changeLanguage = (next: Language) => {
+        setLanguage(next);
+        document.documentElement.lang = HTML_LANG[next];
+        void call('language', next);
+    };
+
+    const showDialog = (id: OpenDialog) => { setNotice(null); setDialog(id); };
+    const fitTo = (fit: 'cover' | 'contain') => edit({ crop: { ...DEFAULT_CROP, fit } }, fit);
+    const { crop } = edits;
+    const open = Boolean(doc);
+    const isVideo = source?.kind === 'webm';
+    const text = (id: CommandId) => ({ label: t.commands[id], shortcut: SHORTCUT_OF[id] });
+    const commands: Record<CommandId, MenuCommand> = {
+        new: { ...text('new'), run: () => void newDocument(), disabled: !open && !isLoading },
+        open: { ...text('open'), run: () => void openFile(() => call('open')) },
+        sample: { ...text('sample'), run: () => void openSample() },
+        save: { ...text('save'), run: () => void save(), disabled: !open },
+        saveAs: { ...text('saveAs'), run: () => void save(true), disabled: !open },
+        export: { ...text('export'), run: () => showDialog('export'), disabled: !open },
+        settings: { ...text('settings'), run: () => showDialog('settings') },
+        exit: { ...text('exit'), run: () => void call('close') },
+        undo: { ...text('undo'), run: () => { setHistory(undo); setJustSaved(false); }, disabled: !history.past.length },
+        redo: { ...text('redo'), run: () => { setHistory(redo); setJustSaved(false); }, disabled: !history.future.length },
+        fill: { ...text('fill'), run: () => fitTo('cover'), disabled: !open, checked: open && crop.fit === 'cover' },
+        fit: { ...text('fit'), run: () => fitTo('contain'), disabled: !open, checked: open && crop.fit === 'contain' },
+        reset: { ...text('reset'), run: () => edit({ crop: { ...DEFAULT_CROP, fit: crop.fit } }, 'reset'), disabled: !open || (crop.zoom === 1 && crop.panX === 0 && crop.panY === 0) },
+        hardware: { ...text('hardware'), run: () => setHardwarePreview(!hardwarePreview), disabled: !open, checked: hardwarePreview },
+        play: { ...text('play'), run: () => setPlaying(!playing), disabled: !isVideo, checked: isVideo && playing },
+        install: { ...text('install'), run: () => showDialog('install'), disabled: !open },
+        useProfile: { ...text('useProfile'), run: () => void pickTemplate(), disabled: !open || picking },
+        newProfile: { ...text('newProfile'), run: () => edit({ template: null }, 'template'), disabled: !edits.template },
+        guide: { ...text('guide'), run: () => showDialog('guide') },
+        about: { ...text('about'), run: () => showDialog('about') },
+    };
+    const recentEntries: MenuEntry[] = recent.length
+        ? ['separator', ...recent.map(({ name }, index) => ({ label: `${index + 1}  ${name}`, run: () => void openRecent(index) }))]
+        : [];
+    const menus: { id: string; label: string; entries: MenuEntry[] }[] = [
+        { id: 'file', label: t.menu.file, entries: [
+            commands.new, commands.open, commands.sample, ...recentEntries, 'separator',
+            commands.save, commands.saveAs, commands.export, 'separator', commands.settings, 'separator', commands.exit,
+        ] },
+        { id: 'edit', label: t.menu.edit, entries: [commands.undo, commands.redo, 'separator', commands.fill, commands.fit, commands.reset] },
+        { id: 'view', label: t.menu.view, entries: [commands.hardware, commands.play] },
+        { id: 'keyboard', label: t.menu.keyboard, entries: [commands.install, 'separator', commands.useProfile, commands.newProfile] },
+        { id: 'help', label: t.menu.help, entries: [commands.guide, commands.about] },
+    ];
+
+    const onKey = useEffectEvent((event: KeyboardEvent) => {
+        if (dialog || event.altKey || event.metaKey) return;
+        const key = event.key.length === 1 ? event.key.toUpperCase() : event.key;
+        const id = SHORTCUTS[`${event.ctrlKey ? 'Ctrl+' : ''}${event.shiftKey ? 'Shift+' : ''}${key}`];
+        if (!id) return;
         event.preventDefault();
-        if (pluginDownloadAbort.current) return;
-        const controller = new AbortController();
-        pluginDownloadAbort.current = controller;
-        setIsDownloadingPlugin(true);
-        setPluginDownloadFailed(false);
-        try {
-            const response = await fetch(screenPlayer.download, { signal: controller.signal });
-            if (!response.ok) throw new Error('Plugin data could not be read.');
-            const archive = await response.blob();
-            const header = new Uint8Array(await archive.slice(0, 2).arrayBuffer());
-            if (header[0] !== 0x50 || header[1] !== 0x4b) throw new Error('Invalid installer');
-            controller.signal.throwIfAborted();
-            const url = URL.createObjectURL(archive);
-            setPluginUrl(url);
-            const anchor = document.createElement('a');
-            anchor.href = url;
-            anchor.download = screenPlayer.filename;
-            document.body.appendChild(anchor);
-            anchor.click();
-            anchor.remove();
-        } catch {
-            if (!controller.signal.aborted) setPluginDownloadFailed(true);
-        } finally {
-            if (pluginDownloadAbort.current === controller) {
-                pluginDownloadAbort.current = null;
-                setIsDownloadingPlugin(false);
-            }
-        }
-    };
-
-    // The window has no menu bar, so the shortcuts shown in the toolbar tooltips live here.
-    const handleKey = useEffectEvent((event: KeyboardEvent) => {
-        if (event.key === 'Escape' && isProcessing) {
-            cancelProcessing();
-            return;
-        }
-        if (!event.ctrlKey || event.altKey || event.shiftKey || event.metaKey) return;
-        const key = event.key.toLowerCase();
-        if (key === 'o') {
-            event.preventDefault();
-            openFilePicker();
-        } else if (key === 'n') {
-            event.preventDefault();
-            reset();
-        }
+        if (!commands[id].disabled && !(event.repeat && id !== 'undo' && id !== 'redo')) commands[id].run();
+    });
+    // Closing the window with unsaved changes offers to save them first; see desktop/main.cjs.
+    const saveAndClose = useEffectEvent(async () => {
+        if (await save()) void call('close', { force: true });
     });
     useEffect(() => {
-        const onKey = (event: KeyboardEvent) => handleKey(event);
-        window.addEventListener('keydown', onKey);
-        return () => window.removeEventListener('keydown', onKey);
+        const key = (event: KeyboardEvent) => onKey(event);
+        window.addEventListener('keydown', key);
+        window.studio.onSaveAndClose(() => void saveAndClose());
+        return () => window.removeEventListener('keydown', key);
     }, []);
 
     const hasFiles = (event: DragEvent) => Array.from(event.dataTransfer.types).includes('Files');
-    const handleDragEnter = (event: DragEvent<HTMLDivElement>) => {
+    const onDragEnter = (event: DragEvent) => {
         if (!hasFiles(event)) return;
         event.preventDefault();
         dragDepth.current += 1;
-        if (!isProcessing) setIsDragOver(true);
+        if (!dialog) setIsDragOver(true);
     };
-    const handleDragOver = (event: DragEvent<HTMLDivElement>) => {
+    const onDragOver = (event: DragEvent) => {
         event.preventDefault();
-        event.dataTransfer.dropEffect = isProcessing ? 'none' : 'copy';
+        event.dataTransfer.dropEffect = dialog || !hasFiles(event) ? 'none' : 'copy';
     };
-    const handleDragLeave = () => {
+    const onDragLeave = () => {
         dragDepth.current = Math.max(0, dragDepth.current - 1);
         if (dragDepth.current === 0) setIsDragOver(false);
     };
-    const handleDrop = (event: DragEvent<HTMLDivElement>) => {
+    const onDrop = (event: DragEvent) => {
         event.preventDefault();
         dragDepth.current = 0;
         setIsDragOver(false);
-        const dropped = event.dataTransfer.files?.[0];
-        if (dropped) selectFile(dropped);
+        const file = event.dataTransfer.files[0];
+        if (file) void openFile(async () => await window.studio.dropped(file) ?? file);
     };
 
     const onPlaybackBlocked = useCallback(() => setPlaying(false), []);
+    const openContextMenu = (event: MouseEvent) => {
+        event.preventDefault();
+        setContextMenu({ x: event.clientX, y: event.clientY });
+    };
 
-    const resultsStale = Boolean(results && results.key !== currentKey);
-    const status = isProcessing
-        ? (progress?.stage === 'packing' ? t.exportPanel.packing(Math.round(progress.completed / progress.total * 100))
-                : progress ? t.status.converting(progress.completed, progress.total) : t.status.processing)
-        : isLoading ? t.status.loading
-        : notice?.tone === 'error' ? t.status.error
-        : results && !resultsStale ? t.status.done
-        : sourceImage ? t.status.ready
-        : t.status.empty;
+    const status = isLoading ? t.status.loading : !doc ? t.status.empty : dirty ? t.status.unsaved : justSaved ? t.status.saved : t.status.ready;
+    const native = Boolean(doc) && edits.playback === 'native';
+    const pluginReady = Boolean(keyboard?.streamDeck && (native || isCurrentPlugin(keyboard.plugin)));
+    const pluginStatus = !keyboard ? t.status.pluginChecking
+        : !keyboard.streamDeck ? t.status.noStreamDeck
+        : native ? t.status.pluginUnused
+        : !keyboard.plugin ? t.status.pluginMissing
+        : (pluginReady ? t.status.plugin : t.status.pluginOld)(shortVersion(keyboard.plugin));
+    const closeDialog = () => setDialog(null);
 
     return (
         <MessagesContext.Provider value={t}>
-            <div className="studio" onDragEnter={handleDragEnter} onDragOver={handleDragOver} onDragLeave={handleDragLeave} onDrop={handleDrop}>
-                <header className="toolbar">
-                    <div className="brand">
-                        <GalleonMark size={22} className="brand-mark" />
-                        <h1 className="brand-name">SD100 Studio</h1>
-                    </div>
-                    <div className="toolbar-group" role="toolbar" aria-label={t.toolbar.label}>
-                        <button type="button" className="tool-button" onClick={openFilePicker} disabled={isProcessing} title={t.toolbar.openTitle}>
-                            <FolderOpenIcon />{t.toolbar.open}
-                        </button>
-                        <button type="button" className="tool-button" onClick={() => void selectFile()} disabled={isProcessing} title={t.toolbar.sampleTitle}>
-                            <SampleIcon />{t.toolbar.sample}
-                        </button>
-                        <button type="button" className="tool-button" onClick={reset} disabled={isProcessing || (!file && !notice && !isLoading && !template && !profileName)} title={t.toolbar.newTitle}>
-                            <NewIcon />{t.toolbar.new}
-                        </button>
-                    </div>
-                    <div className="toolbar-spacer" />
-                    <label className="language-picker" title={t.toolbar.language}>
-                        <GlobeIcon />
-                        <select id="language" aria-label={t.toolbar.language} value={language}
-                            onChange={event => changeLanguage(event.target.value as Language)}>
-                            {LANGUAGES.map(option => <option key={option.id} value={option.id}>{option.label}</option>)}
-                        </select>
-                    </label>
-                    <input type="file" id="gif_file" className="visually-hidden-input" accept={ACCEPT} tabIndex={-1} aria-hidden="true"
-                        ref={fileInputRef} onChange={handleFileChange} disabled={isProcessing} />
+            <div className="studio" onDragEnter={onDragEnter} onDragOver={onDragOver} onDragLeave={onDragLeave} onDrop={onDrop}>
+                <header className="titlebar">
+                    <GalleonMark size={18} className="brand-mark" />
+                    <MenuBar label={t.menu.label} groups={menus} />
+                    <h1 className="document-title">{doc ? `${doc.title}${dirty ? ' *' : ''}` : 'SD100 Studio'}</h1>
                 </header>
 
-                <div className="workspace">
-                    <aside className="panel panel-left" aria-label={t.source.panel}>
-                        <section className="panel-section" aria-labelledby="source-title">
-                            <header className="section-header"><h2 id="source-title">{t.source.title}</h2></header>
-                            {sourceImage ? (
-                                <>
-                                    <div className="source-card">
-                                        <span className="source-icon">{sourceImage.kind === 'webm' ? <FilmIcon /> : <ImageIcon />}</span>
-                                        <span className="source-text">
-                                            <span className="source-name" title={sourceImage.file.name}>{sourceImage.file.name}</span>
-                                            <span className="source-kind">{sourceImage.kind === 'webm' ? t.source.webm : t.source.gif} · {formatSize(sourceImage.file.size)}</span>
-                                        </span>
-                                    </div>
-                                    <dl className="props">
-                                        <dt>{t.source.originalSize}</dt><dd>{sourceImage.width}×{sourceImage.height}</dd>
-                                        <dt>{t.source.outputCanvas}</dt><dd>{GALLEON_CANVAS.width}×{GALLEON_CANVAS.height}</dd>
-                                        {sourceImage.duration !== undefined && <><dt>{t.source.duration}</dt><dd id="source-duration">{t.source.seconds(sourceImage.duration.toFixed(2))}</dd></>}
-                                    </dl>
-                                    {sourceImage.kind === 'webm' && (
-                                        <fieldset className="plain-fieldset webm-options" disabled={isProcessing}>
-                                            <legend className="sr-only">{t.source.webmLegend}</legend>
-                                            <div className="field-row">
-                                                <label htmlFor="webm-fps">{t.source.frameRate}</label>
-                                                <select id="webm-fps" value={videoFps} onChange={event => setVideoFps(Number(event.target.value))}>
-                                                    {WEBM_FRAME_RATES.map(fps => <option key={fps} value={fps}>{fps} fps</option>)}
-                                                </select>
-                                            </div>
-                                            <p className="hint">{t.source.frameRateHint}</p>
-                                        </fieldset>
-                                    )}
-                                </>
-                            ) : (
-                                <p className="hint">{isLoading ? t.source.loading : t.source.empty}</p>
-                            )}
-                        </section>
-                        {sourceImage && <CropControls source={sourceImage} value={crop} onChange={setCrop} disabled={isProcessing} />}
-                    </aside>
+                <div className="toolbar" role="toolbar" aria-label={t.toolbar.label}>
+                    <ToolButton command={commands.open}><FolderOpenIcon size={18} /></ToolButton>
+                    <ToolButton command={commands.save}><SaveIcon size={18} /></ToolButton>
+                    <span className="toolbar-divider" />
+                    <ToolButton command={commands.undo}><UndoIcon size={18} /></ToolButton>
+                    <ToolButton command={commands.redo}><RedoIcon size={18} /></ToolButton>
+                    {isVideo && <>
+                        <span className="toolbar-divider" />
+                        <ToolButton command={commands.play}>{playing ? <PauseIcon size={18} /> : <PlayIcon size={18} />}</ToolButton>
+                    </>}
+                    <span className="toolbar-spacer" />
+                    <button type="button" className="button" onClick={commands.export.run} disabled={!open}><ExportIcon />{t.commands.export}</button>
+                    <button type="button" className="button primary" onClick={commands.install.run} disabled={!open}><ProfileIcon />{t.toolbar.install}</button>
+                </div>
 
+                <div className="workspace">
                     <main className="canvas-area" aria-label={t.canvas.label}>
                         {notice && (
-                            <div id={notice.tone === 'error' ? 'error_message' : 'info_message'} className={`notice ${notice.tone}`} role={notice.tone === 'error' ? 'alert' : 'status'}>
-                                {notice.tone === 'error' && <AlertIcon />}
-                                <span>{t.notices[notice.key]}</span>
+                            <div className="notice" role="alert">
+                                <AlertIcon />
+                                <span>{t.notices[notice]}</span>
                                 <button type="button" className="icon-button" onClick={() => setNotice(null)} aria-label={t.canvas.dismiss}><CloseIcon size={14} /></button>
                             </div>
                         )}
                         <div className="canvas-stage">
-                            {sourceImage ? (
-                                <CropPreview source={sourceImage} value={crop} onChange={setCrop} disabled={isProcessing}
+                            {source ? (
+                                <CropPreview source={source} value={crop} onChange={(next, group) => edit({ crop: next }, group)} onMenu={openContextMenu}
+                                    disabled={dialog === 'export' || dialog === 'install'}
                                     playing={playing} onPlaybackBlocked={onPlaybackBlocked} hardwarePreview={hardwarePreview} />
                             ) : isLoading ? (
                                 <div className="canvas-loading" role="status"><span className="spinner" aria-hidden="true" />{t.canvas.loading}</div>
                             ) : (
-                                <div id="drop_zone" className="empty-state">
-                                    <GalleonMark size={72} className="empty-mark" />
+                                <div className="start">
+                                    <GalleonMark size={84} className="start-mark" />
                                     <h2>{t.canvas.emptyTitle}</h2>
-                                    <p>{t.canvas.emptyText}</p>
-                                    <div className="empty-actions">
-                                        <button type="button" className="primary-button" onClick={openFilePicker}><FolderOpenIcon />{t.canvas.openFile}</button>
-                                        <button type="button" className="secondary-button" onClick={() => void selectFile()}><SampleIcon />{t.toolbar.sample}</button>
+                                    <div className="start-actions">
+                                        <button type="button" className="button primary" onClick={commands.open.run}><FolderOpenIcon />{t.canvas.openFile}</button>
+                                        <button type="button" className="button" onClick={commands.sample.run}>{t.canvas.sample}</button>
                                     </div>
+                                    {recent.length > 0 && (
+                                        <section className="recent" aria-labelledby="recent-title">
+                                            <h3 id="recent-title">{t.canvas.recent}</h3>
+                                            {recent.slice(0, 5).map(({ name, folder }, index) => (
+                                                <button key={`${folder}/${name}`} type="button" onClick={() => void openRecent(index)}>
+                                                    <span>{name}</span><small>{folder}</small>
+                                                </button>
+                                            ))}
+                                        </section>
+                                    )}
                                     <p className="hint">{t.canvas.emptyHint}</p>
                                 </div>
                             )}
                         </div>
-                        {sourceImage && (
-                            <div className="canvas-toolbar" role="toolbar" aria-label={t.canvas.toolbar}>
-                                {sourceImage.kind === 'webm' && (
-                                    <button type="button" className="tool-button" onClick={() => setPlaying(!playing)} disabled={isProcessing}>
-                                        {playing ? <PauseIcon /> : <PlayIcon />}{playing ? t.canvas.pause : t.canvas.play}
-                                    </button>
-                                )}
-                                <label className="toggle" htmlFor="crop-hardware-preview" title={t.canvas.hardwareOnlyTitle}>
-                                    <input id="crop-hardware-preview" type="checkbox" checked={hardwarePreview} onChange={event => setHardwarePreview(event.target.checked)} />
-                                    {t.canvas.hardwareOnly}
-                                </label>
-                                <span className="toolbar-spacer" />
-                                <span className="canvas-readout">{crop.fit === 'cover' ? t.canvas.fill : t.canvas.fit} · {Math.round(crop.zoom * 100)}%</span>
-                            </div>
-                        )}
                     </main>
-
-                    <ExportPanel
-                        canGenerate={canGenerate}
-                        isProcessing={isProcessing}
-                        processingKind={isProcessing ? sourceImage?.kind ?? null : null}
-                        progress={progress}
-                        profileName={profileName}
-                        defaultName={template ? t.profile.copyName(template.name) : t.profile.name}
-                        onName={setProfileName}
-                        template={template}
-                        picking={picking}
-                        onPick={() => void pickTemplate()}
-                        onClear={() => setTemplate(null)}
-                        onGenerate={() => void generate()}
-                        onCancel={cancelProcessing}
-                        results={results}
-                        resultsStale={resultsStale}
-                        plugin={{
-                            href: pluginUrl || screenPlayer.download,
-                            busy: isDownloadingPlugin,
-                            failed: pluginDownloadFailed,
-                            onClick: event => void downloadScreenPlugin(event),
-                        }}
-                    />
+                    {source && <PropertiesPanel source={source} edits={edits} defaultName={defaultName} onChange={edit}
+                        picking={picking} onPickTemplate={() => void pickTemplate()} />}
                 </div>
 
-                <footer className="statusbar">
-                    <span className="status-text" role="status" aria-live="polite">{status}</span>
+                <footer className="statusbar" aria-label={t.status.label}>
+                    <span className="status-text" role="status">{status}</span>
+                    <span className="toolbar-spacer" />
+                    <span className={`plugin-status${pluginReady ? ' ok' : keyboard ? ' warn' : ''}`}>{pluginStatus}</span>
+                    {source && <span className="zoom-readout">{Math.round(crop.zoom * 100)}%</span>}
                 </footer>
 
                 {isDragOver && <div className="drop-overlay" aria-hidden="true"><div>{t.canvas.drop}</div></div>}
+                {contextMenu && <ContextMenu {...contextMenu} label={t.menu.canvas} onClose={() => setContextMenu(null)} entries={[
+                    commands.fill, commands.fit, commands.reset, 'separator', commands.hardware,
+                    ...(isVideo ? [commands.play] : []), 'separator', commands.undo, commands.redo, 'separator', commands.export, commands.install,
+                ]} />}
+
+                {dialog === 'export' && <ExportDialog build={build} playback={edits.playback} profileName={profileName} folder={exportFolder} onFolder={setExportFolder} onClose={closeDialog} />}
+                {dialog === 'install' && <InstallDialog build={build} playback={edits.playback} profileName={profileName} onPlugin={setKeyboard} onExport={() => setDialog('export')} onClose={closeDialog} />}
+                {dialog === 'settings' && <SettingsDialog language={language} onLanguage={changeLanguage} folder={exportFolder} onFolder={setExportFolder}
+                    recent={recent} onClearRecent={() => { setRecent([]); void call('clear-recent'); }} onClose={closeDialog} />}
+                {dialog === 'guide' && <GuideDialog onClose={closeDialog} />}
+                {dialog === 'about' && <AboutDialog version={version} onClose={closeDialog} />}
             </div>
         </MessagesContext.Provider>
     );

@@ -1,4 +1,4 @@
-import { useEffect, useRef, type KeyboardEvent, type PointerEvent, type WheelEvent } from 'react';
+import { useEffect, useRef, type KeyboardEvent, type MouseEvent, type PointerEvent, type WheelEvent } from 'react';
 import { getCropTransform, type CropSettings, type ImageSize } from '@/lib/gifCrop';
 import { GALLEON_CANVAS, GALLEON_GAP, GALLEON_VISIBLE_REGIONS } from '@/lib/layouts';
 import type { MediaKind } from '@/lib/media';
@@ -12,7 +12,9 @@ export interface PreviewSource extends ImageSize {
 interface Props {
     source: PreviewSource;
     value: CropSettings;
-    onChange: (crop: CropSettings) => void;
+    /** Changes with the same group in quick succession are undone together. */
+    onChange: (crop: CropSettings, group: string) => void;
+    onMenu: (event: MouseEvent<HTMLDivElement>) => void;
     disabled: boolean;
     playing: boolean;
     onPlaybackBlocked: () => void;
@@ -28,7 +30,7 @@ const MASK_PATH = [`M-4 -4H${CANVAS_W + 4}V${CANVAS_H + 4}H-4Z`, ...GALLEON_VISI
 )].join(' ');
 
 /** Animated 720×1280 preview. Mask and guides are preview-only and never exported. */
-export default function CropPreview({ source, value, onChange, disabled, playing, onPlaybackBlocked, hardwarePreview }: Props) {
+export default function CropPreview({ source, value, onChange, onMenu, disabled, playing, onPlaybackBlocked, hardwarePreview }: Props) {
     const t = useMessages().canvas;
     const transform = getCropTransform(source, GALLEON_CANVAS, value);
     const videoRef = useRef<HTMLVideoElement>(null);
@@ -45,7 +47,7 @@ export default function CropPreview({ source, value, onChange, disabled, playing
         left: percent(transform.x, CANVAS_W), top: percent(transform.y, CANVAS_H),
         width: percent(transform.width, CANVAS_W), height: percent(transform.height, CANVAS_H),
     };
-    const update = (patch: Partial<CropSettings>) => onChange({ ...value, ...patch });
+    const update = (patch: Partial<CropSettings>, group: string) => onChange({ ...value, ...patch }, group);
     const pan = (axis: 'panX' | 'panY', range: number, pixels: number) =>
         range ? clamp(value[axis] + pixels / range, -1, 1) : 0;
 
@@ -67,18 +69,18 @@ export default function CropPreview({ source, value, onChange, disabled, playing
         update({
             panX: transform.rangeX ? clamp(start.panX + (event.clientX - start.x) * start.pixelsPerUnit / transform.rangeX, -1, 1) : 0,
             panY: transform.rangeY ? clamp(start.panY + (event.clientY - start.y) * start.pixelsPerUnit / transform.rangeY, -1, 1) : 0,
-        });
+        }, 'drag');
     };
 
     // Scroll to zoom, like an image editor; the window itself never scrolls.
     const zoomWheel = (event: WheelEvent<HTMLDivElement>) => {
         if (disabled || event.deltaY === 0) return;
-        update({ zoom: Math.round(clamp(value.zoom * (event.deltaY < 0 ? 1.1 : 1 / 1.1), 1, 4) * 100) / 100 });
+        update({ zoom: Math.round(clamp(value.zoom * (event.deltaY < 0 ? 1.1 : 1 / 1.1), 1, 4) * 100) / 100 }, 'wheel');
     };
 
     // Arrow keys nudge 8 output pixels (Shift: 40); +/- zoom; 0 restores 100 %.
     const nudge = (event: KeyboardEvent<HTMLDivElement>) => {
-        if (disabled) return;
+        if (disabled || event.ctrlKey || event.altKey || event.metaKey) return;
         const step = event.shiftKey ? 40 : 8;
         const actions: Record<string, () => Partial<CropSettings>> = {
             ArrowLeft: () => ({ panX: pan('panX', transform.rangeX, -step) }),
@@ -93,7 +95,7 @@ export default function CropPreview({ source, value, onChange, disabled, playing
         const action = actions[event.key];
         if (!action) return;
         event.preventDefault();
-        update(action());
+        update(action(), 'keys');
     };
 
     return (
@@ -109,6 +111,7 @@ export default function CropPreview({ source, value, onChange, disabled, playing
             onPointerCancel={() => { drag.current = null; }}
             onLostPointerCapture={() => { drag.current = null; }}
             onWheel={zoomWheel}
+            onContextMenu={onMenu}
             onKeyDown={nudge}
         >
             {source.kind === 'webm' ? (

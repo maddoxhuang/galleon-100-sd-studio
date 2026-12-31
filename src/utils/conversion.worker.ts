@@ -1,5 +1,4 @@
 import type { ConversionJob, ConversionMessage } from './conversion';
-import { createTilesZip } from './createZip';
 import { exportStreamDeckProfile } from './exportProfile';
 import { processGif } from './processGif';
 import { encodeWebm, type VideoProgress } from './processWebm';
@@ -19,12 +18,15 @@ function readVideoFrame(time: number): Promise<ImageBitmap> {
 }
 
 async function run(job: ConversionJob) {
-    const { crop, source, fps, profileName, functionsPageName, template } = job;
+    const { crop, source, fps, profileName, functionsPageName, template, playback } = job;
+    const native = playback === 'native';
+    const formats = { gifs: !native || job.backgrounds, pictures: native };
     const onProgress = (progress: VideoProgress) => send({ type: 'progress', progress: { stage: 'encoding', ...progress } });
     const tiles = source instanceof File
-        ? await processGif(source, crop, { onProgress })
-        : await encodeWebm(source, crop, readVideoFrame, { fps, onProgress });
-    const original = source instanceof File ? getSourceGif(new Uint8Array(await source.arrayBuffer()), crop) : undefined;
+        ? await processGif(source, crop, { formats, onProgress })
+        : await encodeWebm(source, crop, readVideoFrame, { fps, formats, onProgress });
+    const backgrounds = tiles.filter(tile => tile.format === 'gif');
+    const original = source instanceof File && !native ? getSourceGif(new Uint8Array(await source.arrayBuffer()), crop) : undefined;
 
     // JSZip calls back per chunk. Publish at most one message per percentage point.
     let previous = -1;
@@ -35,12 +37,11 @@ async function run(job: ConversionJob) {
         send({ type: 'progress', progress: { stage: 'packing', completed, total: 100 } });
     };
     packing(0);
-    const zip = await createTilesZip(tiles, percent => packing(percent * 0.2));
-    const profile = await exportStreamDeckProfile(tiles, profileName, functionsPageName, {
-        source: original, template, onProgress: percent => packing(Math.min(99, 20 + percent * 0.8)),
+    const profile = await exportStreamDeckProfile(native ? tiles.filter(tile => tile.format === 'webp') : backgrounds, profileName, functionsPageName, {
+        playback, source: original, template, onProgress: percent => packing(Math.min(99, percent)),
     });
     packing(100);
-    send({ type: 'done', outputs: { backgrounds: tiles, zip, profile } }, tiles.map(tile => tile.buffer.buffer));
+    send({ type: 'done', outputs: { backgrounds, profile } }, backgrounds.map(tile => tile.buffer.buffer));
 }
 
 self.onmessage = ({ data }: MessageEvent<ConversionJob>) => {

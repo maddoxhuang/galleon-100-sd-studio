@@ -1,5 +1,6 @@
 import type { CropSettings } from '../lib/gifCrop';
 import { getMediaKind, MediaError } from '../lib/media';
+import type { Playback } from './exportProfile';
 import type { TileData } from './gifOutputs';
 import { loadVideo, seekVideo } from './videoSource';
 
@@ -13,15 +14,18 @@ interface ConversionOptions {
     fps: number;
     profileName: string;
     functionsPageName: string;
+    playback: Playback;
+    /** Whether screen.gif and keys.gif are wanted as files. */
+    backgrounds: boolean;
     template?: ArrayBuffer;
     signal: AbortSignal;
     onProgress: (progress: ConversionProgress) => void;
 }
 
-interface Outputs {
+export interface Outputs {
+    /** screen.gif and keys.gif; empty when neither the profile nor the user needs them. */
     backgrounds: TileData[];
     profile: Blob;
-    zip: Blob;
 }
 
 export type ConversionJob = Omit<ConversionOptions, 'signal' | 'onProgress'> & {
