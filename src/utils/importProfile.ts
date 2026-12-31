@@ -110,9 +110,23 @@ function animationPage(page: Page) {
     return true;
 }
 
+/**
+ * A key that shows its part of the picture without the plugin: it goes to the page
+ * it is on, which does nothing, and has a WebP icon. Stream Deck counts pages from 1.
+ */
+export function isPictureKey(action: RecordData | undefined, index: number) {
+    if (action?.UUID !== 'com.elgato.streamdeck.page.goto' || !record(action.Settings) || action.Settings.PageIndex !== index + 1) return false;
+    const state: unknown = Array.isArray(action.States) ? action.States[0] : undefined;
+    return record(state) && state.ShowTitle === false && typeof state.Image === 'string' && /^Images[/\\][^/\\]+\.webp$/i.test(state.Image);
+}
+
+const isPicturePage = ({ data }: ProfilePage, index: number) =>
+    Object.values(data.Controllers.find(c => c.Type === 'Keypad')?.Actions ?? {}).some(action => isPictureKey(action, index));
+
 // Recognize direct page actions and the controls inside a native dial trigger.
 function linksTo(page: Page, index: number, target: number | undefined) {
     const links = (action: RecordData) => {
+        if (isPictureKey(action, index)) return false;
         if (action.UUID === 'com.elgato.streamdeck.page.next') return target === undefined || index + 1 === target;
         if (action.UUID === 'com.elgato.streamdeck.page.previous') return target === undefined || index - 1 === target;
         if (action.UUID !== 'com.elgato.streamdeck.page.goto' || !record(action.Settings) ||
@@ -174,6 +188,11 @@ async function parseProfile(buffer: ArrayBuffer) {
         check(page);
         return page;
     });
+    if (!animation) {
+        const pictures = ordered.filter(isPicturePage);
+        check(pictures.length < 2, 'profile-conflict');
+        animation = pictures[0];
+    }
     const index = animation ? ordered.indexOf(animation) : ordered.length;
     const incoming = ordered.some((page, i) => i !== index && linksTo(page.data, i, index));
     let addNavigation: ProfilePage | undefined;
