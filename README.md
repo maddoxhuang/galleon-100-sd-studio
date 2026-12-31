@@ -148,7 +148,7 @@ With the canvas focused:
 
 Stream Deck never replaces a profile. When you install one again, it adds a copy, with "copy" after the name; delete the old one in Stream Deck if you no longer need it.
 
-To install on another computer, export **Stream Deck profile** and **Player plugin**; a profile made with **No plugin** needs only itself. There, double-click `com.sd100.screen-player.streamDeckPlugin` first and then the profile. Profiles from this version need plugin 2.2.0 or later; profiles exported with SD100 Studio 1.0.0 and 1.1.0 keep working.
+To install on another computer, export **Stream Deck profile** and **Player plugin**; a profile made with **No plugin** needs only itself. There, double-click `GALLEON_Screen_Player_<version>.streamDeckPlugin` first and then the profile. Profiles from this version need plugin 2.2.0 or later; profiles exported with SD100 Studio 1.0.0 and 1.1.0 keep working.
 
 ## Outputs
 
@@ -159,7 +159,7 @@ Every frame is composited first, then scaled onto the **720×1280** master canva
 | `GALLEON 100 SD Background.streamDeckProfile`, or your own profile name | Recommended. Screen and 12 keys animated in sync, native dial page navigation and a Functions page |
 | `screen.gif` | The 720×384 screen, from (0, 0) on the master canvas |
 | `keys.gif` | The full 720×1280 master canvas: the screen, the 48 px hidden band below it and all key gaps. It is not a compact 480×640 grid |
-| `com.sd100.screen-player.streamDeckPlugin` | The player plugin, for a computer without SD100 Studio |
+| `GALLEON_Screen_Player_<version>.streamDeckPlugin` | The player plugin, for a computer without SD100 Studio |
 
 Existing files are never replaced: a second `screen.gif` becomes `screen (1).gif`. The export folder is remembered.
 
