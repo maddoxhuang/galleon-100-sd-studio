@@ -30,9 +30,8 @@ export const GALLEON_GAP = { y: 384, height: 48 } as const;
 // Hardware-visible regions are separate from the full master background export.
 export const GALLEON_VISIBLE_REGIONS: OutputRegion[] = [GALLEON_SCREEN_REGION, ...GALLEON_KEY_REGIONS];
 
-/** screen.gif, keys.gif (the complete master) and the twelve individual key GIFs. */
+/** screen.gif and keys.gif (the complete master). */
 export const GALLEON_OUTPUT_REGIONS: OutputRegion[] = [
     GALLEON_SCREEN_REGION,
     { name: 'keys', x: 0, y: 0, width: GALLEON_CANVAS.width, height: GALLEON_CANVAS.height, row: -1, col: -1 },
-    ...GALLEON_KEY_REGIONS,
 ];

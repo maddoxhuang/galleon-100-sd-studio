@@ -11,21 +11,30 @@ export interface TileData {
     name: string;
 }
 
+export function createFrameCanvas(width: number, height: number) {
+    if (typeof OffscreenCanvas !== 'undefined') return new OffscreenCanvas(width, height);
+    const canvas = document.createElement('canvas');
+    canvas.width = width;
+    canvas.height = height;
+    return canvas;
+}
+
 /** Both GIF and WebM frames share the preview transform and output regions. */
 export function createGifOutputs(source: ImageSize, crop: CropSettings) {
     const expected = GALLEON_CANVAS;
     const transform = getCropTransform(source, expected, crop);
     const outputs = GALLEON_OUTPUT_REGIONS.map(region => {
         const encoder = new GIFEncoder(region.width, region.height);
+        // Drain each frame as bytes instead of retaining the encoder's number[] for the whole animation.
+        const chunks: Uint8Array[] = [];
+        encoder.createReadStream({ push(chunk) { if (chunk) chunks.push(chunk); } });
         encoder.start();
         encoder.setRepeat(0);
         encoder.setQuality(10);
-        return { region, encoder };
+        return { region, encoder, chunks };
     });
-    const master = document.createElement('canvas');
-    master.width = expected.width;
-    master.height = expected.height;
-    const ctx = master.getContext('2d')!;
+    const master = createFrameCanvas(expected.width, expected.height);
+    const ctx = master.getContext('2d', { willReadFrequently: true })!;
     ctx.imageSmoothingEnabled = transform.scale !== 1;
     ctx.imageSmoothingQuality = 'high';
     return {
@@ -39,9 +48,16 @@ export function createGifOutputs(source: ImageSize, crop: CropSettings) {
             }
         },
         finish(): TileData[] {
-            return outputs.map(({ region, encoder }) => {
+            return outputs.map(({ region, encoder, chunks }) => {
                 encoder.finish();
-                return { row: region.row, col: region.col, width: region.width, height: region.height, name: region.name, buffer: encoder.out.getData() };
+                const buffer = new Uint8Array(chunks.reduce((size, chunk) => size + chunk.length, 0));
+                let offset = 0;
+                for (const chunk of chunks) {
+                    buffer.set(chunk, offset);
+                    offset += chunk.length;
+                }
+                chunks.length = 0;
+                return { row: region.row, col: region.col, width: region.width, height: region.height, name: region.name, buffer };
             });
         },
     };

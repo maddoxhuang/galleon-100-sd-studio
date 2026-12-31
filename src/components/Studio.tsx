@@ -1,10 +1,8 @@
 import { useCallback, useEffect, useEffectEvent, useRef, useState, type ChangeEvent, type DragEvent, type MouseEvent } from 'react';
-import { processGif } from '@/utils/processGif';
-import { processWebm, type VideoProgress } from '@/utils/processWebm';
+import { generateOutputs, type ConversionProgress } from '@/utils/conversion';
 import { loadVideo } from '@/utils/videoSource';
-import { createTilesZip } from '@/utils/createZip';
-import { exportStreamDeckProfile } from '@/utils/exportProfile';
-import { DEFAULT_WEBM_FPS, MediaError, WEBM_FRAME_RATES, getMediaKind, type MediaKind } from '@/lib/media';
+import { inspectProfileTemplate } from '@/utils/exportProfile';
+import { DEFAULT_WEBM_FPS, WEBM_FRAME_RATES, getMediaKind, type MediaKind } from '@/lib/media';
 import { DEFAULT_CROP, type CropSettings } from '@/lib/gifCrop';
 import { GALLEON_CANVAS } from '@/lib/layouts';
 import screenPlayer from '@/lib/screenPlayer.json';
@@ -12,7 +10,7 @@ import { HTML_LANG, LANGUAGES, LANGUAGE_ENDPOINT, MESSAGES, languageFromTag, typ
 import { MessagesContext } from '@/i18n/context';
 import CropPreview from './CropPreview';
 import CropControls from './CropControls';
-import ExportPanel, { type ExportResults } from './ExportPanel';
+import ExportPanel, { PROFILE_FILENAME, type ExportResults } from './ExportPanel';
 import {
     AlertIcon, CloseIcon, FilmIcon, FolderOpenIcon, GalleonMark, GlobeIcon, ImageIcon, NewIcon, PauseIcon, PlayIcon, SampleIcon,
 } from './Icons';
@@ -40,12 +38,15 @@ const revokeResults = (results: ExportResults) => {
 export default function Studio() {
     // main.cjs serves the page with the saved language in <html lang>.
     const [language, setLanguage] = useState<Language>(() => languageFromTag(document.documentElement.lang));
-    const [file, setFile] = useState<File | null>(null);
     const [sourceImage, setSourceImage] = useState<SourceImage | null>(null);
-    // Tracked apart from the dismissible notice, so closing the error does not look like loading.
-    const [loadFailed, setLoadFailed] = useState(false);
+    const [isLoading, setIsLoading] = useState(false);
+    const loading = useRef<AbortController | null>(null);
+    const [profileName, setProfileName] = useState('');
+    const [template, setTemplate] = useState<(Awaited<ReturnType<typeof inspectProfileTemplate>> & { bytes: ArrayBuffer; id: number }) | null>(null);
+    const [picking, setPicking] = useState(false);
+    const selection = useRef(0);
     const [videoFps, setVideoFps] = useState<number>(DEFAULT_WEBM_FPS);
-    const [videoProgress, setVideoProgress] = useState<VideoProgress | null>(null);
+    const [progress, setProgress] = useState<ConversionProgress | null>(null);
     const [crop, setCrop] = useState<CropSettings>({ ...DEFAULT_CROP });
     const [notice, setNotice] = useState<Notice | null>(null);
     const [isProcessing, setIsProcessing] = useState(false);
@@ -62,73 +63,104 @@ export default function Studio() {
     const dragDepth = useRef(0);
 
     const t = MESSAGES[language];
-    const isLoading = Boolean(file && !sourceImage && !loadFailed);
-    const currentKey = settingsKey(sourceImage, crop, videoFps);
-    const canGenerate = Boolean(file && sourceImage?.file === file);
+    const file = sourceImage?.file;
+    const currentKey = JSON.stringify([settingsKey(sourceImage, crop, videoFps), profileName.trim(), template?.id]);
+    const canGenerate = Boolean(file && !isLoading && !picking);
+    const reportError = (error: unknown, fallback: NoticeKey) => {
+        const code = (error as { code?: unknown })?.code;
+        const key = typeof code === 'string' && Object.hasOwn(t.notices, code) ? code as NoticeKey : fallback;
+        setNotice({ tone: 'error', key });
+    };
 
-    // Decode just enough of the chosen file for the preview and its dimensions.
-    useEffect(() => {
-        if (!file) return;
-        const kind = getMediaKind(file);
-        if (!kind) return;
-        const url = URL.createObjectURL(file);
-        const controller = new AbortController();
-        let cancelled = false;
-        const img = kind === 'gif' ? new Image() : null;
-        if (img) {
-            img.onload = () => {
-                if (!cancelled) setSourceImage({ file, url, kind, width: img.naturalWidth, height: img.naturalHeight });
-            };
-            img.onerror = () => {
-                if (cancelled) return;
-                setLoadFailed(true);
-                setNotice({ tone: 'error', key: 'gif-unreadable' });
-            };
-            img.src = url;
-        } else {
-            void loadVideo(url, controller.signal).then(source => {
-                if (!cancelled) setSourceImage({ file, url, kind, width: source.width, height: source.height, duration: source.duration });
-                source.dispose();
-            }).catch(error => {
-                if (cancelled) return;
-                setLoadFailed(true);
-                setNotice({ tone: 'error', key: error instanceof MediaError ? error.code : 'webm-unreadable' });
-            });
-        }
-        return () => {
-            cancelled = true;
-            controller.abort();
-            if (img) { img.onload = null; img.onerror = null; }
-            URL.revokeObjectURL(url);
-        };
-    }, [file]);
-
-    useEffect(() => () => { processingAbort.current?.abort(); pluginDownloadAbort.current?.abort(); }, []);
+    useEffect(() => () => {
+        loading.current?.abort();
+        processingAbort.current?.abort();
+        pluginDownloadAbort.current?.abort();
+    }, []);
+    useEffect(() => () => { if (sourceImage) URL.revokeObjectURL(sourceImage.url); }, [sourceImage]);
     useEffect(() => () => { if (results) revokeResults(results); }, [results]);
     useEffect(() => () => { if (pluginUrl) URL.revokeObjectURL(pluginUrl); }, [pluginUrl]);
 
     const changeLanguage = (next: Language) => {
         setLanguage(next);
         document.documentElement.lang = HTML_LANG[next];
-        // Saved by the main process for its save dialogs and the next start.
         void fetch(LANGUAGE_ENDPOINT, { method: 'PUT', body: next }).catch(() => {});
     };
 
-    const selectFile = (selected: File) => {
-        if (isProcessing) return;
-        // Reject unsupported files before touching the current source, crop or unsaved outputs.
-        if (!getMediaKind(selected)) {
-            setNotice({ tone: 'error', key: 'unsupported-file' });
-            return;
+    const pickTemplate = async () => {
+        if (isProcessing || picking) return;
+        const id = ++selection.current;
+        setPicking(true);
+        try {
+            const response = await fetch('/__app/profile', { method: 'POST' });
+            if (response.status === 204) return;
+            if (!response.ok) throw new Error('Profile unavailable');
+            const bytes = await response.arrayBuffer();
+            const info = await inspectProfileTemplate(bytes);
+            if (selection.current !== id) return;
+            setTemplate({ ...info, bytes, id });
+            setNotice(null);
+        } catch (error) {
+            if (selection.current === id) reportError(error, 'profile-invalid');
+        } finally {
+            if (selection.current === id) setPicking(false);
         }
+    };
+
+    const selectFile = async (input?: File) => {
+        if (processingAbort.current) return;
+        loading.current?.abort();
+        const controller = new AbortController();
+        const { signal } = controller;
+        loading.current = controller;
+        setIsLoading(true);
         setNotice(null);
-        setLoadFailed(false);
-        setSourceImage(null);
-        setResults(null);
-        setCrop({ ...DEFAULT_CROP });
-        setVideoProgress(null);
-        setPlaying(true);
-        setFile(selected);
+        let url: string | undefined;
+        let fallback: NoticeKey = 'sample-failed';
+        try {
+            let selected = input;
+            if (!selected) {
+                const response = await fetch(SAMPLE.url, { signal });
+                if (!response.ok) throw new Error('Missing sample');
+                selected = new File([await response.blob()], SAMPLE.name, { type: 'image/gif' });
+            }
+            signal.throwIfAborted();
+            const kind = getMediaKind(selected);
+            if (!kind) { setNotice({ tone: 'error', key: 'unsupported-file' }); return; }
+            url = URL.createObjectURL(selected);
+            let next: SourceImage;
+            if (kind === 'gif') {
+                fallback = 'gif-unreadable';
+                const img = new Image();
+                const cancel = () => img.removeAttribute('src');
+                signal.addEventListener('abort', cancel, { once: true });
+                img.src = url;
+                try { await img.decode(); }
+                finally { signal.removeEventListener('abort', cancel); }
+                if (!img.naturalWidth || !img.naturalHeight) throw new Error('Empty image');
+                next = { file: selected, url, kind, width: img.naturalWidth, height: img.naturalHeight };
+            } else {
+                fallback = 'webm-unreadable';
+                const video = await loadVideo(url, signal);
+                next = { file: selected, url, kind, width: video.width, height: video.height, duration: video.duration };
+                video.dispose();
+            }
+            signal.throwIfAborted();
+            setSourceImage(next);
+            url = undefined;
+            setResults(null);
+            setCrop({ ...DEFAULT_CROP });
+            setProgress(null);
+            setPlaying(true);
+        } catch (error) {
+            if (!signal.aborted) reportError(error, fallback);
+        } finally {
+            if (url) URL.revokeObjectURL(url);
+            if (loading.current === controller) {
+                loading.current = null;
+                setIsLoading(false);
+            }
+        }
     };
 
     const openFilePicker = () => {
@@ -142,25 +174,19 @@ export default function Studio() {
         if (selected) selectFile(selected);
     };
 
-    const loadSample = async () => {
-        if (isProcessing) return;
-        try {
-            const response = await fetch(SAMPLE.url);
-            if (!response.ok) throw new Error(response.statusText);
-            selectFile(new File([await response.blob()], SAMPLE.name, { type: 'image/gif' }));
-        } catch {
-            setNotice({ tone: 'error', key: 'sample-failed' });
-        }
-    };
-
     const reset = () => {
         if (isProcessing) return;
-        setFile(null);
-        setLoadFailed(false);
+        loading.current?.abort();
+        loading.current = null;
+        setIsLoading(false);
+        selection.current++;
+        setPicking(false);
+        setProfileName('');
+        setTemplate(null);
         setSourceImage(null);
         setResults(null);
         setCrop({ ...DEFAULT_CROP });
-        setVideoProgress(null);
+        setProgress(null);
         setNotice(null);
         setPlaying(true);
     };
@@ -168,31 +194,30 @@ export default function Studio() {
     const cancelProcessing = () => processingAbort.current?.abort();
 
     const generate = async () => {
-        if (isProcessing) return;
+        if (isProcessing || isLoading || picking) return;
         if (!file || sourceImage?.file !== file) {
             setNotice({ tone: 'error', key: 'open-first' });
             return;
         }
         setIsProcessing(true);
-        setVideoProgress(null);
+        setProgress(null);
         setNotice(null);
         const controller = new AbortController();
         processingAbort.current = controller;
         const key = currentKey;
         try {
-            // Both input formats use the same crop and animated GIF outputs.
-            const tiles = sourceImage.kind === 'webm'
-                ? await processWebm(file, crop, { fps: videoFps, signal: controller.signal, onProgress: setVideoProgress })
-                : await processGif(file, crop);
+            const customName = profileName.trim();
+            const name = customName || (template ? t.profile.copyName(template.name) : t.profile.name);
+            const { backgrounds, zip, profile } = await generateOutputs(file, crop, {
+                fps: videoFps, signal: controller.signal, onProgress: setProgress,
+                profileName: name, functionsPageName: t.profile.functionsPage, template: template?.bytes,
+            });
             controller.signal.throwIfAborted();
-            const backgrounds = tiles.filter(tile => tile.row < 0);
-            const zip = await createTilesZip(backgrounds);
-            controller.signal.throwIfAborted();
-            // The 12 key GIFs are only delivered inside the profile.
-            const profile = await exportStreamDeckProfile(tiles, t.profile.name, t.profile.functionsPage);
-            controller.signal.throwIfAborted();
+            const base = name.replace(/[<>:"/\\|?*]/g, '_').replace(/[. ]+$/, '') || 'GALLEON';
+            const safe = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(base) ? '_' + base : base;
             setResults({
                 key,
+                profileFilename: customName || template ? safe + '.streamDeckProfile' : PROFILE_FILENAME,
                 backgrounds: backgrounds.map(tile => ({
                     name: `${tile.name}.gif`,
                     url: URL.createObjectURL(new Blob([new Uint8Array(tile.buffer)], { type: 'image/gif' })),
@@ -207,15 +232,13 @@ export default function Studio() {
                 setNotice({ tone: 'info', key: 'cancelled' });
                 return;
             }
-            console.error(err);
-            setNotice({ tone: 'error', key: err instanceof MediaError ? err.code : 'generate-failed' });
+            reportError(err, 'generate-failed');
         } finally {
             processingAbort.current = null;
             setIsProcessing(false);
         }
     };
 
-    // The installer is served as JSON so it can be saved like the generated Blobs.
     const downloadScreenPlugin = async (event: MouseEvent<HTMLAnchorElement>) => {
         if (pluginUrl) return;
         event.preventDefault();
@@ -225,14 +248,13 @@ export default function Studio() {
         setIsDownloadingPlugin(true);
         setPluginDownloadFailed(false);
         try {
-            const response = await fetch(screenPlayer.data, { signal: controller.signal });
+            const response = await fetch(screenPlayer.download, { signal: controller.signal });
             if (!response.ok) throw new Error('Plugin data could not be read.');
-            const { size, base64 } = await response.json();
-            if (typeof base64 !== 'string' || !Number.isSafeInteger(size) || size <= 0) throw new Error('Plugin data is incomplete.');
-            const bytes = Uint8Array.from(atob(base64), character => character.charCodeAt(0));
-            if (bytes.length !== size || bytes[0] !== 0x50 || bytes[1] !== 0x4b) throw new Error('Plugin data is incomplete.');
+            const archive = await response.blob();
+            const header = new Uint8Array(await archive.slice(0, 2).arrayBuffer());
+            if (header[0] !== 0x50 || header[1] !== 0x4b) throw new Error('Invalid installer');
             controller.signal.throwIfAborted();
-            const url = URL.createObjectURL(new Blob([bytes], { type: 'application/zip' }));
+            const url = URL.createObjectURL(archive);
             setPluginUrl(url);
             const anchor = document.createElement('a');
             anchor.href = url;
@@ -299,7 +321,8 @@ export default function Studio() {
 
     const resultsStale = Boolean(results && results.key !== currentKey);
     const status = isProcessing
-        ? (sourceImage?.kind === 'webm' && videoProgress ? t.status.converting(videoProgress.completed, videoProgress.total) : t.status.processing)
+        ? (progress?.stage === 'packing' ? t.exportPanel.packing(Math.round(progress.completed / progress.total * 100))
+                : progress ? t.status.converting(progress.completed, progress.total) : t.status.processing)
         : isLoading ? t.status.loading
         : notice?.tone === 'error' ? t.status.error
         : results && !resultsStale ? t.status.done
@@ -318,15 +341,14 @@ export default function Studio() {
                         <button type="button" className="tool-button" onClick={openFilePicker} disabled={isProcessing} title={t.toolbar.openTitle}>
                             <FolderOpenIcon />{t.toolbar.open}
                         </button>
-                        <button type="button" className="tool-button" onClick={() => void loadSample()} disabled={isProcessing} title={t.toolbar.sampleTitle}>
+                        <button type="button" className="tool-button" onClick={() => void selectFile()} disabled={isProcessing} title={t.toolbar.sampleTitle}>
                             <SampleIcon />{t.toolbar.sample}
                         </button>
-                        <button type="button" className="tool-button" onClick={reset} disabled={isProcessing || (!file && !notice)} title={t.toolbar.newTitle}>
+                        <button type="button" className="tool-button" onClick={reset} disabled={isProcessing || (!file && !notice && !isLoading && !template && !profileName)} title={t.toolbar.newTitle}>
                             <NewIcon />{t.toolbar.new}
                         </button>
                     </div>
                     <div className="toolbar-spacer" />
-                    <span className="device-chip"><GalleonMark size={14} />CORSAIR GALLEON 100 SD</span>
                     <label className="language-picker" title={t.toolbar.language}>
                         <GlobeIcon />
                         <select id="language" aria-label={t.toolbar.language} value={language}
@@ -397,7 +419,7 @@ export default function Studio() {
                                     <p>{t.canvas.emptyText}</p>
                                     <div className="empty-actions">
                                         <button type="button" className="primary-button" onClick={openFilePicker}><FolderOpenIcon />{t.canvas.openFile}</button>
-                                        <button type="button" className="secondary-button" onClick={() => void loadSample()}><SampleIcon />{t.toolbar.sample}</button>
+                                        <button type="button" className="secondary-button" onClick={() => void selectFile()}><SampleIcon />{t.toolbar.sample}</button>
                                     </div>
                                     <p className="hint">{t.canvas.emptyHint}</p>
                                 </div>
@@ -424,7 +446,14 @@ export default function Studio() {
                         canGenerate={canGenerate}
                         isProcessing={isProcessing}
                         processingKind={isProcessing ? sourceImage?.kind ?? null : null}
-                        videoProgress={videoProgress}
+                        progress={progress}
+                        profileName={profileName}
+                        defaultName={template ? t.profile.copyName(template.name) : t.profile.name}
+                        onName={setProfileName}
+                        template={template}
+                        picking={picking}
+                        onPick={() => void pickTemplate()}
+                        onClear={() => setTemplate(null)}
                         onGenerate={() => void generate()}
                         onCancel={cancelProcessing}
                         results={results}

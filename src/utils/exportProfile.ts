@@ -1,10 +1,16 @@
 import JSZip from 'jszip';
 import type { TileData } from './gifOutputs';
-import { GALLEON_CANVAS, GALLEON_KEY_REGIONS, GALLEON_KEY_SIZE, GALLEON_SCREEN_REGION } from '../lib/layouts';
+import { copyGif, type SourceGif } from './sourceGif';
+import { GALLEON_CANVAS, GALLEON_KEY_REGIONS, GALLEON_SCREEN_REGION } from '../lib/layouts';
 import screenPlayer from '../lib/screenPlayer.json';
+import { DEVICE_MODEL, ProfileError, readProfileTemplate, type Page } from './importProfile';
+export { inspectProfileTemplate, ProfileError, type ProfileTemplateInfo, type ProfileErrorCode } from './importProfile';
 
-/** GALLEON 100 SD model code, verified against Stream Deck's bundled Galleon100SD_winDefault profile. */
-const DEVICE_MODEL = 'GRETSCH';
+export interface ProfileOptions {
+    source?: SourceGif;
+    template?: ArrayBuffer;
+    onProgress?: (percent: number) => void;
+}
 
 // Keep animation data portable without depending on paths on the export machine.
 const toBase64 = (bytes: Uint8Array): string => {
@@ -24,7 +30,7 @@ const uuidv4 = (): string =>
 
 // Native GALLEON default profile: Action Trigger entries are ordered
 // counter-clockwise / press / clockwise. PageIndex is zero-based.
-const createPageDial = () => ({
+const createPageDial = (animationIndex = 0) => ({
     ActionID: uuidv4(), LinkedTitle: true, Name: 'Action Trigger',
     Plugin: { Name: 'Keys', UUID: 'com.elgato.streamdeck.keys', Version: '1.0' },
     Resources: null, Settings: {}, State: 0, States: [{}],
@@ -34,10 +40,46 @@ const createPageDial = () => ({
     ].map(([command, name]) => ({
         ActionID: uuidv4(), LinkedTitle: true, Name: name,
         Plugin: { Name: 'Pages', UUID: 'com.elgato.streamdeck.page', Version: '1.0' },
-        Resources: null, Settings: command === 'goto' ? { PageIndex: 0 } : {},
+        Resources: null, Settings: command === 'goto' ? { PageIndex: animationIndex } : {},
         State: 0, States: [{}], UUID: `com.elgato.streamdeck.page.${command}`,
     })),
 });
+
+function ensureController(page: Page, type: 'Keypad' | 'Encoder') {
+    let controller = page.Controllers.find(c => c.Type === type);
+    if (!controller) {
+        controller = { Type: type, Actions: null };
+        page.Controllers.push(controller);
+    }
+    controller.Actions ??= {};
+    return controller;
+}
+
+function addPageDial(page: Page, index: number) {
+    const controller = ensureController(page, 'Encoder');
+    controller.Actions!['0,0'] ??= createPageDial(index);
+}
+
+// A user action may have reused a generated GIF as its icon. Keep those
+// references unchanged, including references in nested multi-actions.
+function referencedImages(page: Page) {
+    const images = new Set<string>();
+    const pending: unknown[] = [page.Icon];
+    for (const controller of page.Controllers) {
+        for (const action of Object.values(controller.Actions ?? {})) {
+            if (action.UUID !== screenPlayer.keyActionUUID) pending.push(action);
+        }
+    }
+    while (pending.length) {
+        const value = pending.pop();
+        if (typeof value === 'string' && /^Images[/\\]/i.test(value)) {
+            images.add(value.replace(/\\/g, '/').toLowerCase());
+        } else if (value && typeof value === 'object') {
+            for (const child of Object.values(value)) pending.push(child);
+        }
+    }
+    return images;
+}
 
 const findOne = (tiles: TileData[], match: (tile: TileData) => boolean, width: number, height: number, label: string) => {
     const matches = tiles.filter(match);
@@ -57,83 +99,119 @@ const findOne = (tiles: TileData[], match: (tile: TileData) => boolean, width: n
  *     Profiles/
  *       {PAGE_UUID}/
  *         manifest.json       (Controllers: Keypad + Encoder)
- *         Images/             (keys.gif, screen.gif and key_01..12.gif)
+ *         Images/             (keys.gif and screen.gif, first frame only)
  */
 export const exportStreamDeckProfile = async (
     tiles: TileData[],
     profileName: string = 'GALLEON 100 SD Background',
     functionsPageName: string = 'Functions',
+    options: ProfileOptions = {},
 ): Promise<Blob> => {
+    profileName = profileName.trim();
+    if (!profileName || profileName.length > 64 || Array.from(profileName).some(c => c.charCodeAt(0) < 32)) {
+        throw new ProfileError('profile-name');
+    }
     const zip = new JSZip();
-
-    const profileUUID      = uuidv4().toUpperCase();
-    const pageUUID         = uuidv4();               // lowercase in Pages array
-    const emptyPageUUID    = uuidv4();               // used as Default page
-    const controlsPageUUID = uuidv4();
-    const deviceUUID       = uuidv4();               // placeholder device UUID
-
+    const template = options.template ? await readProfileTemplate(options.template) : undefined;
+    const profileUUID = uuidv4().toUpperCase();
+    const pageUUID = template?.animation ? template.ids[template.index] : uuidv4();
+    const animationIndex = template?.index ?? 0;
     const profileDir = `Profiles/${profileUUID}.sdProfile`;
-    const pageDir    = `${profileDir}/Profiles/${pageUUID.toUpperCase()}`;
+    const pageDir = `${profileDir}/Profiles/${template?.animation?.id ?? pageUUID.toUpperCase()}`;
     const masterTile = findOne(tiles, tile => tile.name === 'keys', GALLEON_CANVAS.width, GALLEON_CANVAS.height, 'keys.gif');
+    const page: Page = template?.animation?.data ?? { Controllers: [], Icon: '' };
+    page.Name = profileName;
+    const actions = ensureController(page, 'Keypad').Actions!;
+    addPageDial(page, animationIndex);
+    const retained = referencedImages(page);
+    const imagePath = (name: string) => {
+        let path = `Images/${name}.gif`;
+        while (retained.has(path.toLowerCase())) path = path.replace('Images/', 'Images/sd100-');
+        return path;
+    };
 
-    // One synchronized player action per key; key 1 carries the complete master.
-    const actions: Record<string, object> = {};
+    if (template) {
+        // The new archive owns the new root. Keep page IDs, folder references,
+        // resource paths and compressed assets intact, without unpacking to disk.
+        for (const [path, file] of Object.entries(template.zip.files)) {
+            const destination = path.startsWith(template.directory)
+                ? `${profileDir}/${path.slice(template.directory.length)}` : path;
+            file.name = destination;
+            zip.files[destination] = file;
+        }
+        const navigation = template.addNavigation;
+        if (navigation) {
+            addPageDial(navigation.data, animationIndex);
+            zip.file(`${profileDir}/Profiles/${navigation.id}/manifest.json`, JSON.stringify(navigation.data));
+        }
+    }
+
+    // One synchronized player action per key; key 1 carries the animation. The
+    // original GIF is usually far smaller than the master scaled up from it.
+    const animation = options.source && options.source.gif.length < masterTile.buffer.length
+        ? { sourceGif: toBase64(options.source.gif), view: options.source.view }
+        : { masterGif: toBase64(masterTile.buffer) };
     for (const region of GALLEON_KEY_REGIONS) {
-        const tile = findOne(tiles, tile => tile.row === region.row && tile.col === region.col,
-            GALLEON_KEY_SIZE, GALLEON_KEY_SIZE, `GIF for key ${region.row * 3 + region.col + 1}`);
         const key = region.row * 3 + region.col;
-        actions[`${region.col},${region.row}`] = {                   // Elgato format: "col,row"
-            ActionID: uuidv4(),
+        const position = `${region.col},${region.row}`;
+        // Earlier versions stored an unused GIF per key.
+        zip.remove(`${pageDir}/${imagePath(region.name)}`);
+        const existing = actions[position];
+        if (existing && existing.UUID !== screenPlayer.keyActionUUID) continue;
+        actions[position] = {
+            ActionID: existing?.ActionID ?? uuidv4(),
             LinkedTitle: false,
             Name: '',
             Plugin: { Name: 'GALLEON Screen Player', UUID: screenPlayer.pluginUUID, Version: screenPlayer.version },
             Resources: null,
-            Settings: { animationId: profileUUID, key, ...(key === 0 ? { masterGif: toBase64(masterTile.buffer) } : {}) },
+            Settings: { animationId: profileUUID, key, ...(key === 0 ? animation : {}) },
             State: 0,
-            States: [{ ShowTitle: false, Title: '' }],
+            States: [{ ShowTitle: false }],
             UUID: screenPlayer.keyActionUUID,
         };
-        zip.file(`${pageDir}/Images/key_${String(key + 1).padStart(2, '0')}.gif`, tile.buffer, { binary: true });
     }
 
     // The synchronized plugin owns all moving pixels. Native custom GIF icons
     // would start independent clocks and overwrite the hardware frames.
-    // Keep the master/screen backgrounds as static fallbacks only.
-    const controllers = ([
+    // Keep the first master/screen frame as a static fallback only.
+    for (const [name, type, width, height] of [
         ['keys', 'Keypad', GALLEON_CANVAS.width, GALLEON_CANVAS.height],
         ['screen', 'Encoder', GALLEON_SCREEN_REGION.width, GALLEON_SCREEN_REGION.height],
-    ] as const).map(([name, type, width, height]) => {
+    ] as const) {
         const tile = findOne(tiles, tile => tile.name === name, width, height, `${name}.gif`);
-        const background = `Images/${name}.gif`;
-        zip.file(`${pageDir}/${background}`, tile.buffer, { binary: true });
-        return { Actions: type === 'Keypad' ? actions : { '0,0': createPageDial() }, Background: background, Type: type };
-    });
+        const controller = ensureController(page, type);
+        const previous = controller.Background;
+        if (typeof previous === 'string' && /^Images\/[^/\\]+\.gif$/i.test(previous) &&
+            previous !== imagePath('keys') && previous !== imagePath('screen') &&
+            !retained.has(previous.toLowerCase()) && zip.file(`${pageDir}/${previous}`)) {
+            zip.remove(`${pageDir}/${previous}`);
+        }
+        const background = imagePath(name);
+        zip.file(`${pageDir}/${background}`, copyGif(tile.buffer, 1)?.gif ?? tile.buffer, { binary: true });
+        controller.Background = background;
+    }
 
-    zip.file(`${pageDir}/manifest.json`, JSON.stringify({ Controllers: controllers, Icon: '', Name: profileName }));
+    zip.file(`${pageDir}/manifest.json`, JSON.stringify(page));
 
     // A separate functional page keeps all twelve animation keys intact.
     // Its matching native dial lets the user get back without reserving a key.
-    zip.file(`${profileDir}/Profiles/${controlsPageUUID.toUpperCase()}/manifest.json`, JSON.stringify({
-        Controllers: [
-            { Actions: null, Type: 'Keypad' },
-            { Actions: { '0,0': createPageDial() }, Type: 'Encoder' },
-        ],
-        Icon: '', Name: functionsPageName,
-    }));
-
-    // --- Empty default page (required by the format) ---
-    zip.file(`${profileDir}/Profiles/${emptyPageUUID.toUpperCase()}/manifest.json`, JSON.stringify({
-        Controllers: [{ Actions: null, Type: 'Keypad' }, { Actions: { '0,0': createPageDial() }, Type: 'Encoder' }],
-        Icon: '',
-        Name: '',
-    }));
+    const pages = { Default: uuidv4(), Pages: [pageUUID, uuidv4()] };
+    if (!template) {
+        for (const [id, name] of [[pages.Pages[1], functionsPageName], [pages.Default, '']]) {
+            zip.file(`${profileDir}/Profiles/${id.toUpperCase()}/manifest.json`, JSON.stringify({
+                Controllers: [{ Actions: null, Type: 'Keypad' }, { Actions: { '0,0': createPageDial() }, Type: 'Encoder' }],
+                Icon: '', Name: name,
+            }));
+        }
+    } else if (!template.animation) template.ids.push(pageUUID);
 
     // --- Profile-level manifest ---
     zip.file(`${profileDir}/manifest.json`, JSON.stringify({
-        Device: { Model: DEVICE_MODEL, UUID: deviceUUID },
-        Name: profileName,
-        Pages: { Current: pageUUID, Default: emptyPageUUID, Pages: [pageUUID, controlsPageUUID] },
+        Device: { Model: DEVICE_MODEL, UUID: uuidv4() },
         Version: '3.0',
+        ...template?.root,
+        Name: profileName,
+        Pages: { ...(template?.pages ?? pages), Current: pageUUID },
     }));
 
     // --- Root package.json (format metadata) ---
@@ -144,8 +222,10 @@ export const exportStreamDeckProfile = async (
         FormatVersion: 1,
         OSType: 'Windows',
         OSVersion: '10.0.26200',
-        RequiredPlugins: [screenPlayer.pluginUUID, 'com.elgato.streamdeck.keys', 'com.elgato.streamdeck.page'],
+        ...template?.pack,
+        RequiredPlugins: Array.from(new Set([...(template?.plugins ?? []), screenPlayer.pluginUUID,
+            'com.elgato.streamdeck.keys', 'com.elgato.streamdeck.page'])),
     }));
 
-    return zip.generateAsync({ type: 'blob', compression: 'DEFLATE' });
+    return zip.generateAsync({ type: 'blob', compression: 'DEFLATE' }, meta => options.onProgress?.(meta.percent));
 };

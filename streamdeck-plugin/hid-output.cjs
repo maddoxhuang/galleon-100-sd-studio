@@ -46,11 +46,19 @@ class HidOutput {
         if (candidates.length !== 1) throw deviceError('multiple-devices', 'More than one GALLEON is connected. Connect only the target device and try again.');
         return new HidOutput(await hid.HIDAsync.open(candidates[0].path));
     }
-    async writeFrame(images, keys, current) {
+    // Resolves to false if the frame was given up because Stream Deck is busy.
+    async writeFrame(images, keys, current, clear = () => true) {
         // Finish each JPEG before beginning another; the device may reuse its
         // receive buffer. All images come from exactly the same decoded frame.
         for (const key of [null, ...[...keys].sort((a, b) => a - b)]) {
+            // A single action can disappear while the screen or a previous key is
+            // being written. Don't start a stale JPEG, or interrupt one mid-image
+            // for an individual key change. A page change cancels the whole batch.
+            if (!current()) return;
+            if (key !== null && !current(key)) continue;
             for (const report of imageReports(images[key === null ? 0 : key + 1], key)) {
+                const go = clear();
+                if (go !== true && !await go) return false;
                 if (!current()) return;
                 const count = await this.device.write(report);
                 if (count !== report.length) throw deviceError('transfer-incomplete', 'GALLEON image transfer was incomplete. Reconnect the device.');

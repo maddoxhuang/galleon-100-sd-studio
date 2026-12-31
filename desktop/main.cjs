@@ -2,6 +2,7 @@
 const { app, BrowserWindow, Menu, dialog, nativeTheme, net, protocol, session } = require('electron');
 const path = require('node:path');
 const fs = require('node:fs/promises');
+const { realpathSync, statSync } = require('node:fs');
 const { pathToFileURL } = require('node:url');
 const {
     APP_ORIGIN, CONTENT_SECURITY_POLICY, LANGUAGE_PATH, DEFAULT_LANGUAGE,
@@ -25,6 +26,8 @@ protocol.registerSchemesAsPrivileged([{
 // Native dialog text. The renderer's own text lives in src/i18n/messages.tsx.
 const STRINGS = {
     en: {
+        template: 'Choose a GALLEON profile to copy',
+        protected: 'Choose another file name to keep the original profile.',
         saveTitle: 'Save export',
         allFiles: 'All files',
         saveFailedTitle: 'Save failed',
@@ -33,6 +36,8 @@ const STRINGS = {
         startupMessage: 'The built-in interface could not be loaded. Close SD100 Studio and start it again.',
     },
     zh: {
+        template: '选择要复制的 GALLEON 配置文件',
+        protected: '请另选文件名，以保留原始配置文件。',
         saveTitle: '保存导出文件',
         allFiles: '所有文件',
         saveFailedTitle: '保存失败',
@@ -43,6 +48,10 @@ const STRINGS = {
 };
 
 let mainWindow;
+const templatePaths = new Set();
+const templateFiles = new Set();
+const fileId = stat => stat.dev + ':' + stat.ino;
+let pickingTemplate = false;
 let lastSaveDirectory;
 let language = DEFAULT_LANGUAGE;
 let settingsWrite = Promise.resolve();
@@ -75,14 +84,27 @@ function installDownloads() {
         const name = path.basename(item.getFilename()).replace(/[<>:"/\\|?*\x00-\x1f]/g, '_');
         const extension = path.extname(name).slice(1);
         const text = strings();
-        const savePath = dialog.showSaveDialogSync(mainWindow, {
+        const saveOptions = {
             title: text.saveTitle,
             defaultPath: path.join(lastSaveDirectory || app.getPath('downloads'), name),
             filters: [
                 ...(extension ? [{ name: extension.toUpperCase(), extensions: [extension] }] : []),
                 { name: text.allFiles, extensions: ['*'] },
             ],
-        });
+        };
+        let savePath = dialog.showSaveDialogSync(mainWindow, saveOptions);
+        while (savePath && templatePaths.size) {
+            let original = templatePaths.has(path.resolve(savePath).toLowerCase());
+            try {
+                original ||= templatePaths.has(realpathSync(savePath).toLowerCase()) ||
+                    templateFiles.has(fileId(statSync(savePath, { bigint: true })));
+            }
+            catch (error) {
+                if (error.code !== 'ENOENT') { item.cancel(); return; }
+            }
+            if (!original) break;
+            savePath = dialog.showSaveDialogSync(mainWindow, { ...saveOptions, title: text.protected });
+        }
         if (!savePath) {
             item.cancel();
             return;
@@ -104,6 +126,28 @@ function installDownloads() {
 
 async function handleAppRequest(webRoot, request) {
     if (!isAppUrl(request.url)) return new Response(null, { status: 404 });
+    if (new URL(request.url).pathname === '/__app/profile') {
+        if (request.method !== 'POST' || !mainWindow || pickingTemplate) return new Response(null, { status: 405 });
+        pickingTemplate = true;
+        try {
+            const selection = await dialog.showOpenDialog(mainWindow, {
+                title: strings().template, properties: ['openFile'],
+                filters: [{ name: 'Stream Deck Profile', extensions: ['streamDeckProfile'] }],
+            });
+            if (selection.canceled || !selection.filePaths[0]) return new Response(null, { status: 204 });
+            const file = await fs.realpath(selection.filePaths[0]);
+            if (path.extname(file).toLowerCase() !== '.streamdeckprofile') return new Response(null, { status: 400 });
+            const stat = await fs.stat(file, { bigint: true });
+            if (!stat.isFile() || stat.size > 512n * 1024n * 1024n) return new Response(null, { status: 413 });
+            templatePaths.add(file.toLowerCase());
+            if (stat.ino) templateFiles.add(fileId(stat));
+            return new Response(await fs.readFile(file), {
+                headers: { 'Content-Type': 'application/zip', 'Cache-Control': 'no-store' },
+            });
+        } catch {
+            return new Response(null, { status: 400 });
+        } finally { pickingTemplate = false; }
+    }
     // The renderer is sandboxed with no preload, so it saves its language
     // choice through this same-origin endpoint instead of IPC.
     if (new URL(request.url).pathname === LANGUAGE_PATH) {

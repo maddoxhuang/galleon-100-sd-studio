@@ -12,7 +12,8 @@ export const languageFromTag = (tag: string | null | undefined): Language => (ta
 /** Same-origin endpoint handled by desktop/main.cjs; it saves the language for native dialogs and the next start. */
 export const LANGUAGE_ENDPOINT = '/__app/language';
 
-type NoticeText = Record<MediaErrorCode | 'unsupported-file' | 'sample-failed' | 'open-first' | 'cancelled' | 'gif-unreadable' | 'generate-failed', string>;
+type ProfileIssue = 'profile-invalid' | 'profile-model' | 'profile-conflict' | 'profile-name';
+type NoticeText = Record<MediaErrorCode | ProfileIssue | 'unsupported-file' | 'sample-failed' | 'open-first' | 'cancelled' | 'gif-unreadable' | 'generate-failed', string>;
 
 const en = {
     toolbar: {
@@ -96,6 +97,10 @@ const en = {
         'webm-timeout': 'Reading the WebM timed out. Try again or use another WebM file.',
         'webm-duration': 'The length of this WebM could not be determined. Export the video again and retry.',
         'generate-failed': 'Generation failed. Try again or use another file.',
+        'profile-invalid': 'Could not read this profile. Choose a valid GALLEON export up to 512 MB.',
+        'profile-model': 'This profile belongs to a different device. Choose a GALLEON 100 SD export.',
+        'profile-conflict': 'Cannot safely reuse this layout. Check for conflicting animations or a blocked navigation dial.',
+        'profile-name': 'Use a profile name of up to 64 characters without control characters.',
     } satisfies NoticeText,
     exportPanel: {
         label: 'Generate and export',
@@ -104,6 +109,17 @@ const en = {
         planBackground: 'Full background',
         planProfile: 'Stream Deck profile',
         planProfileValue: 'Synced',
+        profileName: 'Profile name',
+        useTemplate: 'Use existing profile…',
+        change: 'Change profile…',
+        reading: 'Reading…',
+        clear: 'Remove',
+        replace: (pages: number) => `Copy ${pages} pages and replace the animation. Keep your existing controls.`,
+        append: (pages: number) => `Keep ${pages} pages and add an animation page.`,
+        navigation: 'The copy will use an empty left dial on an adjacent page for navigation.',
+        keepPrivate: 'This copy includes your actions and their settings. Keep it private.',
+        packing: (percent: number) => `Packing ZIP and profile · ${percent}%`,
+        gifFrames: (n: number, total: number, percent: number) => `Encoding GIF · ${n} / ${total} (${percent}%)`,
         webmProgress: (completed: number, total: number, percent: number) => `Converting WebM: ${completed} / ${total} frames (${percent}%)`,
         webmReading: 'Reading the WebM video…',
         webmProgressLabel: 'WebM conversion progress',
@@ -126,10 +142,10 @@ const en = {
         installSteps: [
             <>Save and unzip the sync plugin, then double-click the <code>.streamDeckPlugin</code> inside to install or update it.</>,
             <>Save the generated profile, import it in the Stream Deck app under <strong>Profiles → Import</strong> and switch to it.</>,
-            <>The animation is embedded in the profile, so this app can be closed during playback.</>,
+            <>Select a synced key in Stream Deck to check playback and USB performance. You can close Studio during playback.</>,
         ],
         pluginTitle: 'Sync plugin',
-        pluginMeta: 'Win x64 · Stream Deck 7.1+',
+        pluginMeta: 'Win x64 · SD 7.1+',
         pluginBusy: 'Preparing…',
         pluginError: 'The plugin could not be prepared. Click it again to retry. Generated profiles and GIFs are not affected.',
         tips: 'Tips',
@@ -143,6 +159,7 @@ const en = {
     },
     profile: {
         name: 'GALLEON 100 SD Background',
+        copyName: (name: string) => name.slice(0, 57).trimEnd() + ' - Copy',
         functionsPage: 'Functions',
     },
 };
@@ -231,6 +248,10 @@ const zh: Messages = {
         'webm-timeout': '读取 WebM 超时，请重试或使用其他 WebM 文件。',
         'webm-duration': '无法确定 WebM 时长，请重新导出此视频后重试。',
         'generate-failed': '生成失败，请重试或换一个文件。',
+        'profile-invalid': '无法读取配置。请选择不超过 512 MB 的有效 GALLEON 导出文件。',
+        'profile-model': '设备型号不匹配，请使用 GALLEON 100 SD 导出的配置。',
+        'profile-conflict': '无法安全沿用此布局，请检查是否有多套动画或滚轮导航冲突。',
+        'profile-name': '配置名称最多 64 个字符，不能包含控制字符。',
     },
     exportPanel: {
         label: '生成与导出',
@@ -239,6 +260,17 @@ const zh: Messages = {
         planBackground: '完整主背景',
         planProfile: 'Stream Deck Profile',
         planProfileValue: '同步播放',
+        profileName: '配置名称',
+        useTemplate: '沿用已有配置…',
+        change: '更换配置…',
+        reading: '读取中…',
+        clear: '移除',
+        replace: (pages: number) => `复制原有 ${pages} 页，替换动画并保留已有功能键。`,
+        append: (pages: number) => `保留原有 ${pages} 页，新增动画页。`,
+        navigation: '将在副本中为相邻页面的空闲左滚轮添加翻页动作。',
+        keepPrivate: '副本包含原有动作及其设置，请勿公开分享。',
+        packing: (percent: number) => `正在打包 ZIP 和配置 · ${percent}%`,
+        gifFrames: (n: number, total: number, percent: number) => `正在编码 GIF · ${n} / ${total}（${percent}%）`,
         webmProgress: (completed: number, total: number, percent: number) => `正在转换 WebM：${completed} / ${total} 帧（${percent}%）`,
         webmReading: '正在读取 WebM 视频…',
         webmProgressLabel: 'WebM 转换进度',
@@ -261,10 +293,10 @@ const zh: Messages = {
         installSteps: [
             <>保存并解压同步播放插件，双击其中的 <code>.streamDeckPlugin</code> 安装或升级。</>,
             <>保存生成的 Profile，在 Stream Deck 软件的 <strong>Profiles → Import</strong> 中导入并切换到它。</>,
-            <>动画已嵌入 Profile，播放时可以关闭本软件。</>,
+            <>在 Stream Deck 中选中同步键即可查看帧率、丢帧和 USB 耗时。播放时可关闭本软件。</>,
         ],
         pluginTitle: '同步播放插件',
-        pluginMeta: 'Win x64 · Stream Deck 7.1+',
+        pluginMeta: 'Win x64 · SD 7.1+',
         pluginBusy: '准备中…',
         pluginError: '插件准备失败，请再次点击重试。已生成的 Profile 和 GIF 不受影响。',
         tips: '使用提示',
@@ -278,6 +310,7 @@ const zh: Messages = {
     },
     profile: {
         name: 'GALLEON 100 SD 动画背景',
+        copyName: (name: string) => name.slice(0, 59).trimEnd() + ' - 副本',
         functionsPage: '功能页',
     },
 };

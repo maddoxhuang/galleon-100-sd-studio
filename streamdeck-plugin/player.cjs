@@ -2,44 +2,89 @@
 const { parseGIF, decompressFrame } = require('gifuct-js');
 const { PNG } = require('pngjs');
 const { createHash } = require('node:crypto');
-const { actionUUID } = require('../src/lib/screenPlayer.json');
+const { actionUUID, maxSourcePixels } = require('../src/lib/screenPlayer.json');
 
 const WIDTH = 720, HEIGHT = 384, HALF_WIDTH = 360, HALF_HEIGHT = 192;
+const BLACK = Buffer.from([0, 0, 0, 255]);
 
 // Decode one frame at a time: memory does not grow by 720*384*4 per frame.
 class Animation {
-    constructor(base64, { width = WIDTH, height = HEIGHT } = {}) {
+    // With a view, any GIF size is accepted; the encoder places it on the canvas.
+    constructor(base64, { width = WIDTH, height = HEIGHT, view } = {}) {
         if (typeof base64 !== 'string' || !base64.length) throw new Error('Re-export and import an SD100 animation profile.');
         const bytes = Buffer.from(base64, 'base64');
         if (!/^GIF8[79]a$/.test(bytes.subarray(0, 6).toString())) throw new Error('Invalid screen GIF.');
         this.gif = parseGIF(bytes);
-        if (this.gif.lsd.width !== width || this.gif.lsd.height !== height) throw new Error(`GIF must be ${width} x ${height}.`);
+        if (view) {
+            ({ width, height } = this.gif.lsd);
+            if (!width || !height || width * height > maxSourcePixels) throw new Error('Unsupported GIF size.');
+        } else if (this.gif.lsd.width !== width || this.gif.lsd.height !== height) throw new Error(`GIF must be ${width} x ${height}.`);
+        this.view = view;
         this.width = width;
         this.height = height;
         this.frames = this.gif.frames.filter(frame => frame.image);
         if (!this.frames.length) throw new Error('Screen GIF has no frames.');
-        this.duration = this.frames.reduce((sum, frame) => sum + Math.max(10, (frame.gce?.delay || 10) * 10), 0);
+        this.ends = [];
+        this.duration = 0;
+        this.independent = true;
         for (const frame of this.frames) {
             const d = frame.image.descriptor;
             if (!d.width || !d.height || d.left + d.width > width || d.top + d.height > height) throw new Error('Invalid GIF frame bounds.');
+            this.duration += Math.max(10, (frame.gce?.delay || 10) * 10);
+            this.ends.push(this.duration);
+            if (d.width !== width || d.height !== height || frame.gce?.extras.transparentColorGiven) this.independent = false;
         }
         this.pixels = Buffer.alloc(width * height * 4);
-        this.clear(0, 0, width, height);
         this.index = -1;
         this.previous = null;
         this.restore = null;
     }
+    // Look up one deadline from a fixed clock sample, independent of decoding cost.
+    frameAt(elapsed) {
+        const loop = Math.floor(elapsed / this.duration);
+        const offset = elapsed - loop * this.duration;
+        let lo = 0, hi = this.frames.length - 1;
+        while (lo < hi) {
+            const mid = (lo + hi) >>> 1;
+            if (this.ends[mid] <= offset) lo = mid + 1;
+            else hi = mid;
+        }
+        return { index: lo, ordinal: loop * this.frames.length + lo, end: loop * this.duration + this.ends[lo] };
+    }
+    async render(index, current) {
+        if (index === this.index) return;
+        // Studio exports full, opaque frames. They require no intermediate compositing.
+        if (this.independent) {
+            this.index = index - 1;
+            this.advance();
+            return;
+        }
+        // Delta GIFs depend on previous pixels and disposal. Rebuild from frame zero
+        // after a wrap, yielding between frames so page changes can cancel a long seek.
+        if (index < this.index) this.index = -1;
+        let slice = performance.now();
+        while (this.index !== index && current()) {
+            this.advance();
+            if (this.index !== index && performance.now() - slice >= 8) {
+                await new Promise(resolve => setImmediate(resolve));
+                slice = performance.now();
+            }
+        }
+    }
     clear(x, y, width, height) {
         for (let row = y; row < y + height; row++) {
-            for (let col = x; col < x + width; col++) {
-                const offset = (row * this.width + col) * 4;
-                this.pixels.fill(0, offset, offset + 3);
-                this.pixels[offset + 3] = 255;
-            }
+            const start = (row * this.width + x) * 4;
+            this.pixels.fill(BLACK, start, start + width * 4);
         }
     }
     advance() {
         const next = (this.index + 1) % this.frames.length;
+        const frame = decompressFrame(this.frames[next], this.gif.gct, true);
+        if (this.independent) {
+            this.pixels.set(frame.patch);
+            this.index = next;
+            return Math.max(10, frame.delay || 100);
+        }
         if (next === 0) {
             this.clear(0, 0, this.width, this.height);
         } else if (this.previous?.disposalType === 2) {
@@ -48,16 +93,14 @@ class Animation {
         } else if (this.previous?.disposalType === 3 && this.restore) {
             this.restore.copy(this.pixels);
         }
-        const frame = decompressFrame(this.frames[next], this.gif.gct, true);
         this.restore = frame.disposalType === 3 ? Buffer.from(this.pixels) : null;
         const d = frame.dims;
-        for (let y = 0; y < d.height; y++) {
-            for (let x = 0; x < d.width; x++) {
-                const from = (y * d.width + x) * 4;
-                if (!frame.patch[from + 3]) continue;
-                const to = ((d.top + y) * this.width + d.left + x) * 4;
-                this.pixels.set(frame.patch.subarray(from, from + 4), to);
-            }
+        // Copy whole pixels. A patch pixel is either opaque or completely zero.
+        const patch = new Uint32Array(frame.patch.buffer, frame.patch.byteOffset, d.width * d.height);
+        const canvas = new Uint32Array(this.pixels.buffer, this.pixels.byteOffset, this.width * this.height);
+        for (let y = 0, from = 0; y < d.height; y++) {
+            let to = (d.top + y) * this.width + d.left;
+            for (const end = from + d.width; from < end; from++, to++) if (patch[from] >>> 24) canvas[to] = patch[from];
         }
         this.index = next;
         this.previous = { dims: d, disposalType: frame.disposalType };

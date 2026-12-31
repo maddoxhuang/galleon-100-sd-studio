@@ -48,10 +48,10 @@ async function main() {
     await fs.rm(output, { recursive: true, force: true });
     await fs.mkdir(webOutput, { recursive: true });
     // public/plugins also keeps older plugin builds; bundle only the current one.
-    const bundledPlugins = new Set([screenPlayer.download, screenPlayer.data].map(url => path.posix.basename(url)));
+    const installer = path.posix.basename(screenPlayer.download);
     await fs.cp(path.join(root, 'public'), webOutput, {
         recursive: true,
-        filter: source => path.basename(path.dirname(source)) !== 'plugins' || bundledPlugins.has(path.basename(source)),
+        filter: source => path.basename(path.dirname(source)) !== 'plugins' || path.basename(source) === installer,
     });
     for (const file of ['main.cjs', 'protocol.cjs', 'settings.cjs', 'icon.ico']) {
         await fs.copyFile(path.join(root, 'desktop', file), path.join(output, file));
@@ -62,8 +62,8 @@ async function main() {
     // CSS imported by the renderer is emitted beside it as renderer.css.
     const result = await esbuild.build({
         absWorkingDir: root,
-        entryPoints: ['desktop/renderer.tsx'],
-        outfile: path.join(webOutput, 'renderer.js'),
+        entryPoints: { renderer: 'desktop/renderer.tsx', worker: 'src/utils/conversion.worker.ts' },
+        outdir: webOutput,
         bundle: true,
         platform: 'browser',
         target: 'chrome130',

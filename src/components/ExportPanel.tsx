@@ -1,5 +1,6 @@
 import type { MouseEvent, ReactNode } from 'react';
-import type { VideoProgress } from '@/utils/processWebm';
+import type { ConversionProgress } from '@/utils/conversion';
+import type { ProfileTemplateInfo } from '@/utils/importProfile';
 import screenPlayer from '@/lib/screenPlayer.json';
 import { useMessages } from '@/i18n/context';
 import { ArchiveIcon, CheckIcon, ClockIcon, ImageIcon, PluginIcon, ProfileIcon, SaveIcon, SparkIcon } from './Icons';
@@ -11,13 +12,21 @@ export interface ExportResults {
     backgrounds: { name: string; url: string; width: number; height: number }[];
     zipUrl: string;
     profileUrl: string;
+    profileFilename: string;
 }
 
 interface Props {
     canGenerate: boolean;
     isProcessing: boolean;
     processingKind: 'gif' | 'webm' | null;
-    videoProgress: VideoProgress | null;
+    progress: ConversionProgress | null;
+    profileName: string;
+    defaultName: string;
+    onName: (name: string) => void;
+    template: ProfileTemplateInfo | null;
+    picking: boolean;
+    onPick: () => void;
+    onClear: () => void;
     onGenerate: () => void;
     onCancel: () => void;
     results: ExportResults | null;
@@ -47,10 +56,14 @@ function OutputRow({ href, download, icon, title, meta, badge }: {
 }
 
 export default function ExportPanel({
-    canGenerate, isProcessing, processingKind, videoProgress, onGenerate, onCancel, results, resultsStale, plugin,
+    canGenerate, isProcessing, processingKind, progress, onGenerate, onCancel, results, resultsStale, plugin,
+    profileName, defaultName, onName, template, picking, onPick, onClear,
 }: Props) {
     const t = useMessages().exportPanel;
-    const percent = videoProgress && videoProgress.total ? Math.round(videoProgress.completed / videoProgress.total * 100) : 0;
+    const percent = progress?.total ? Math.round(progress.completed / progress.total * 100) : 0;
+    const progressText = progress?.stage === 'packing' ? t.packing(percent)
+        : processingKind === 'webm' ? progress ? t.webmProgress(progress.completed, progress.total, percent) : t.webmReading
+        : progress ? t.gifFrames(progress.completed, progress.total, percent) : t.gifProgress;
     const backgroundMeta = (file: ExportResults['backgrounds'][number]) =>
         (file.name === 'screen.gif' ? t.screenMeta : t.backgroundMeta)(file.width, file.height);
 
@@ -63,25 +76,31 @@ export default function ExportPanel({
                     <li><span>{t.planBackground}</span><code>720×1280</code></li>
                     <li><span>{t.planProfile}</span><code>{t.planProfileValue}</code></li>
                 </ul>
+                <fieldset className="plain-fieldset profile-options" disabled={isProcessing || picking}>
+                    <label htmlFor="profile-name">{t.profileName}</label>
+                    <input id="profile-name" type="text" maxLength={64} placeholder={defaultName} value={profileName}
+                        onChange={event => onName(event.target.value)} />
+                    <div className="template-controls">
+                        <button type="button" className="secondary-button" onClick={onPick}>
+                            <ProfileIcon />{picking ? t.reading : template ? t.change : t.useTemplate}
+                        </button>
+                        {template && <button type="button" className="tool-button" onClick={onClear}>{t.clear}</button>}
+                    </div>
+                    {template && <div className="template-detail">
+                        <strong>{template.name}</strong>
+                        <p>{t[template.mode](template.pageCount)}</p>
+                        {template.addsNavigation && <p>{t.navigation}</p>}
+                        <p>{t.keepPrivate}</p>
+                    </div>}
+                </fieldset>
                 <button type="button" className="primary-button" onClick={onGenerate} disabled={!canGenerate || isProcessing}>
                     <SparkIcon />{t.generate}
                 </button>
                 {isProcessing && (
                     <div className="progress-block">
-                        {processingKind === 'webm' ? (
-                            <>
-                                <p>{videoProgress ? t.webmProgress(videoProgress.completed, videoProgress.total, percent) : t.webmReading}</p>
-                                {videoProgress
-                                    ? <progress aria-label={t.webmProgressLabel} value={videoProgress.completed} max={videoProgress.total} />
-                                    : <progress aria-label={t.webmProgressLabel} />}
-                                <button type="button" className="secondary-button" onClick={onCancel}>{t.cancel}</button>
-                            </>
-                        ) : (
-                            <>
-                                <p>{t.gifProgress}</p>
-                                <progress aria-label={t.gifProgressLabel} />
-                            </>
-                        )}
+                        <p>{progressText}</p>
+                        <progress aria-label={progressText} value={progress?.completed} max={progress?.total || 100} />
+                        <button type="button" className="secondary-button" onClick={onCancel}>{t.cancel}</button>
                     </div>
                 )}
             </section>
@@ -96,7 +115,7 @@ export default function ExportPanel({
                     </header>
                     {resultsStale && <p className="hint warn-text">{t.staleHint}</p>}
                     <div className="output-list">
-                        <OutputRow href={results.profileUrl} download={PROFILE_FILENAME} icon={<ProfileIcon />}
+                    <OutputRow href={results.profileUrl} download={results.profileFilename} icon={<ProfileIcon />}
                             title={t.profileTitle} meta={t.profileMeta} badge={t.profileBadge} />
                         {results.backgrounds.map(file => (
                             <OutputRow key={file.name} href={file.url} download={file.name} icon={<ImageIcon />}
@@ -118,7 +137,7 @@ export default function ExportPanel({
                     <span className="output-icon"><PluginIcon /></span>
                     <span className="output-text">
                         <span className="output-title"><span className="output-name">{t.pluginTitle}</span></span>
-                        <span className="output-meta">{t.pluginMeta}</span>
+                        <span className="output-meta">{screenPlayer.version.split('.').slice(0, 3).join('.')} · {t.pluginMeta}</span>
                     </span>
                     <span className="output-action"><SaveIcon />{plugin.busy ? t.pluginBusy : t.save}</span>
                 </a>
