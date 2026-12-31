@@ -82,7 +82,9 @@ Requirements: Windows 10 or 11 (x64) and the Stream Deck app 7.1 or later. The i
 
 ### Projects
 
-**File → Save** writes a `.sd100` project with your framing, profile options and copies of the source and of the profile you chose, so it still opens when the originals have moved. Recent files are listed on the start page and in the File menu. The app asks before it closes or replaces a document with unsaved changes. Windows does not know the file type, because the app is portable: open projects from the app or drop them on its window.
+**File → Save** writes a `.sd100` project with your framing, profile options and copies of the source and of the profile you chose, so it still opens when the originals have moved. Recent files are listed on the start page and in the File menu. The app asks before it closes unsaved changes or opens a project over them. Windows does not know the file type, because the app is portable: open projects from the app or drop them on its window.
+
+Opening another GIF or WebM only replaces the animation, without a question: the profile options stay, the framing starts again, and Ctrl+Z brings the previous animation back. A project file is not touched by this; saving asks for a new name.
 
 ### Use an existing profile
 

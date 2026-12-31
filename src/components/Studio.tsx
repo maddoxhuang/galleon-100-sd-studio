@@ -20,7 +20,8 @@ import { AlertIcon, CloseIcon, ExportIcon, FolderOpenIcon, GalleonMark, PauseIco
 const SAMPLE = { url: '/sample/sample_720x1280.gif', name: 'sample_720x1280.gif' };
 
 interface Source { file: File; url: string; kind: MediaKind; width: number; height: number; duration?: number }
-interface Document { source: Source; title: string }
+/** The open animation with its settings. Both are in the undo history. */
+interface Work extends Edits { source: Source | null }
 type OpenDialog = 'export' | 'install' | 'settings' | 'guide' | 'about';
 type CommandId = 'new' | 'open' | 'sample' | 'save' | 'saveAs' | 'export' | 'settings' | 'exit' | 'undo' | 'redo' | 'fill' | 'fit'
     | 'reset' | 'hardware' | 'play' | 'install' | 'useProfile' | 'newProfile' | 'guide' | 'about';
@@ -34,7 +35,7 @@ const SHORTCUTS: Record<string, CommandId> = {
 const SHORTCUT_OF: Partial<Record<CommandId, string>> = { exit: 'Alt+F4' };
 for (const [keys, id] of Object.entries(SHORTCUTS)) SHORTCUT_OF[id] ??= keys;
 
-const newEdits = (): Edits => ({ crop: { ...DEFAULT_CROP }, fps: DEFAULT_WEBM_FPS, profileName: '', playback: 'plugin', template: null, page: null });
+const newWork = (): Work => ({ source: null, crop: { ...DEFAULT_CROP }, fps: DEFAULT_WEBM_FPS, profileName: '', playback: 'plugin', template: null, page: null });
 /** A new page, unless the profile only has room on its own pages. */
 const firstPage = (template: ProfileTemplateInfo | null) => template?.mode === 'append' && !template.canAppend ? 0 : null;
 const withoutExtension = (name: string) => name.replace(/\.[^.]+$/, '');
@@ -85,10 +86,11 @@ export default function Studio() {
     const [recent, setRecent] = useState<RecentFile[]>([]);
     const [keyboard, setKeyboard] = useState<KeyboardState | null>(null);
 
-    const [doc, setDoc] = useState<Document | null>(null);
-    const [history, setHistory] = useState<History<Edits>>(() => startHistory(newEdits()));
-    // The settings as they were last opened or saved.
-    const [saved, setSaved] = useState<Edits>(history.present);
+    // The name of the open project file; an animation that is not in a project yet has none.
+    const [project, setProject] = useState<string | null>(null);
+    const [history, setHistory] = useState<History<Work>>(() => startHistory(newWork()));
+    // The work as it was last opened or saved.
+    const [saved, setSaved] = useState<Work>(history.present);
     const [justSaved, setJustSaved] = useState(false);
 
     const [isLoading, setIsLoading] = useState(false);
@@ -103,12 +105,18 @@ export default function Studio() {
     const loading = useRef<AbortController | null>(null);
     const saving = useRef(false);
     const dragDepth = useRef(0);
+    // The animations in the undo history; their addresses are given back with the document.
+    const urls = useRef<string[]>([]);
+    // What is on screen now, for a file that took a while to open.
+    const latest = useRef({ edits: history.present, dirty: false });
     const outputs = useRef<{ key: unknown[]; value: Outputs } | null>(null);
 
     const t = MESSAGES[language];
     const edits = history.present;
-    const source = doc?.source;
-    const dirty = Boolean(doc && edits !== saved);
+    const { source } = edits;
+    const open = Boolean(source);
+    const title = project ?? source?.file.name ?? '';
+    const dirty = open && edits !== saved;
     const defaultName = edits.template ? t.profile.copyName(edits.template.name) : t.profile.name;
     const profileName = edits.profileName.trim() || defaultName;
 
@@ -127,32 +135,51 @@ export default function Studio() {
         return () => window.removeEventListener('focus', check);
     }, []);
     useEffect(() => () => loading.current?.abort(), []);
-    useEffect(() => () => { if (source) URL.revokeObjectURL(source.url); }, [source]);
-    useEffect(() => { void call('document', { title: doc?.title ?? '', dirty }); }, [doc, dirty]);
+    useEffect(() => { latest.current = { edits, dirty }; }, [edits, dirty]);
+    useEffect(() => { void call('document', { title, dirty }); }, [title, dirty]);
 
     const edit = (patch: Partial<Edits>, group: string) => {
         setHistory(current => change(current, { ...current.present, ...patch }, group, Date.now()));
         setJustSaved(false);
     };
 
-    const show = (next: Document | null, nextEdits: Edits) => {
+    const show = (next: Work, name: string | null) => {
+        const old = urls.current;
+        setTimeout(() => old.forEach(url => URL.revokeObjectURL(url)));
+        urls.current = next.source ? [next.source.url] : [];
         outputs.current = null;
-        setDoc(next);
-        setHistory(startHistory(nextEdits));
-        setSaved(nextEdits);
+        setProject(name);
+        setHistory(startHistory(next));
+        setSaved(next);
+        setJustSaved(false);
+        setNotice(null);
+        setPlaying(true);
+    };
+
+    /**
+     * Another animation takes the place of the open one and keeps its settings, except for the
+     * framing. Nothing is lost: undo brings the old one back, and a project file is left as it is.
+     */
+    const replaceSource = (next: Source) => {
+        const { edits, dirty } = latest.current;
+        const work = { ...edits, source: next, crop: { ...DEFAULT_CROP, fit: edits.crop.fit } };
+        urls.current.push(next.url);
+        setProject(null);
+        setHistory(current => change(current, work, next.url, Date.now()));
+        if (!dirty) setSaved(work);
         setJustSaved(false);
         setNotice(null);
         setPlaying(true);
     };
 
     const save = async (saveAs = false): Promise<boolean> => {
-        if (!doc || saving.current) return false;
+        if (!source || saving.current) return false;
         saving.current = true;
         try {
-            const bytes = await writeProject({ ...edits, source: doc.source.file, template: edits.template?.bytes ?? null });
-            const result = await call('save', { bytes, name: edits.profileName.trim() || withoutExtension(doc.title), saveAs });
+            const bytes = await writeProject({ ...edits, source: source.file, template: edits.template?.bytes ?? null });
+            const result = await call('save', { bytes, name: edits.profileName.trim() || withoutExtension(title), saveAs });
             if (!result) return false;
-            setDoc({ ...doc, title: result.name });
+            setProject(result.name);
             setRecent(result.recent);
             setSaved(edits);
             setJustSaved(true);
@@ -166,7 +193,7 @@ export default function Studio() {
         }
     };
 
-    /** Whether the open document may be replaced. */
+    /** Whether the open document may be closed. */
     const mayDiscard = async () => {
         if (!dirty) return true;
         const answer = await call('confirm-discard');
@@ -183,22 +210,24 @@ export default function Studio() {
             const chosen = await choose();
             if (!chosen || signal.aborted) return;
             // Nobody should decide about unsaved changes for a file that cannot be opened anyway.
-            if (!isProject(chosen.name) && !getMediaKind({ name: chosen.name, type: chosen instanceof File ? chosen.type : '' })) throw unsupportedFile();
-            if (!await mayDiscard() || signal.aborted) return;
+            const opensProject = isProject(chosen.name);
+            if (!opensProject && !getMediaKind({ name: chosen.name, type: chosen instanceof File ? chosen.type : '' })) throw unsupportedFile();
+            if (opensProject && !await mayDiscard() || signal.aborted) return;
             setNotice(null);
             setIsLoading(true);
             const file = chosen instanceof File ? chosen : await readChosen(chosen);
             let media = file;
-            const nextEdits = newEdits();
-            if (isProject(file.name)) {
+            const next = newWork();
+            if (opensProject) {
                 const { source: original, template, ...settings } = await readProject(await file.arrayBuffer());
                 media = original;
-                Object.assign(nextEdits, settings);
-                if (template) nextEdits.template = { ...await inspectProfileTemplate(template), bytes: template };
-                if (nextEdits.page === null || nextEdits.page >= (nextEdits.template?.pageCount ?? 0)) nextEdits.page = firstPage(nextEdits.template);
+                Object.assign(next, settings);
+                if (template) next.template = { ...await inspectProfileTemplate(template), bytes: template };
+                if (next.page === null || next.page >= (next.template?.pageCount ?? 0)) next.page = firstPage(next.template);
             }
             const loaded = await loadSource(media, signal);
-            show({ source: loaded, title: file.name }, nextEdits);
+            if (!opensProject && latest.current.edits.source) replaceSource(loaded);
+            else show({ ...next, source: loaded }, opensProject ? file.name : null);
             setRecent(await call('opened', chosen instanceof File ? undefined : chosen.id));
         } catch (error) {
             if (!signal.aborted) setNotice(noticeFor(error, fallback));
@@ -226,11 +255,11 @@ export default function Studio() {
         if (!await mayDiscard()) return;
         loading.current?.abort();
         await call('new');
-        show(null, newEdits());
+        show(newWork(), null);
     };
 
     const pickTemplate = async () => {
-        if (!doc || picking) return;
+        if (!source || picking) return;
         setPicking(true);
         try {
             const chosen = await call('pick-profile');
@@ -281,7 +310,6 @@ export default function Studio() {
     const showDialog = (id: OpenDialog) => { setNotice(null); setDialog(id); };
     const fitTo = (fit: 'cover' | 'contain') => edit({ crop: { ...DEFAULT_CROP, fit } }, fit);
     const { crop } = edits;
-    const open = Boolean(doc);
     const isVideo = source?.kind === 'webm';
     const text = (id: CommandId) => ({ label: t.commands[id], shortcut: SHORTCUT_OF[id] });
     const commands: Record<CommandId, MenuCommand> = {
@@ -368,8 +396,8 @@ export default function Studio() {
         setContextMenu({ x: event.clientX, y: event.clientY });
     };
 
-    const status = isLoading ? t.status.loading : !doc ? t.status.empty : dirty ? t.status.unsaved : justSaved ? t.status.saved : t.status.ready;
-    const native = Boolean(doc) && edits.playback === 'native';
+    const status = isLoading ? t.status.loading : !open ? t.status.empty : dirty ? t.status.unsaved : justSaved ? t.status.saved : t.status.ready;
+    const native = open && edits.playback === 'native';
     const pluginReady = Boolean(keyboard?.streamDeck && (native || isCurrentPlugin(keyboard.plugin)));
     const pluginStatus = !keyboard ? t.status.pluginChecking
         : !keyboard.streamDeck ? t.status.noStreamDeck
@@ -384,7 +412,7 @@ export default function Studio() {
                 <header className="titlebar">
                     <GalleonMark size={18} className="brand-mark" />
                     <MenuBar label={t.menu.label} groups={menus} />
-                    <h1 className="document-title">{doc ? `${doc.title}${dirty ? ' *' : ''}` : 'SD100 Studio'}</h1>
+                    <h1 className="document-title">{open ? `${title}${dirty ? ' *' : ''}` : 'SD100 Studio'}</h1>
                 </header>
 
                 <div className="toolbar" role="toolbar" aria-label={t.toolbar.label}>
