@@ -18,7 +18,7 @@ function readVideoFrame(time: number): Promise<ImageBitmap> {
 }
 
 async function run(job: ConversionJob) {
-    const { crop, source, fps, profileName, functionsPageName, template, playback } = job;
+    const { crop, source, fps, profileName, functionsPageName, template, page, playback } = job;
     const native = playback === 'native';
     const formats = { gifs: !native || job.backgrounds, pictures: native };
     const onProgress = (progress: VideoProgress) => send({ type: 'progress', progress: { stage: 'encoding', ...progress } });
@@ -38,7 +38,7 @@ async function run(job: ConversionJob) {
     };
     packing(0);
     const profile = await exportStreamDeckProfile(native ? tiles.filter(tile => tile.format === 'webp') : backgrounds, profileName, functionsPageName, {
-        playback, source: original, template, onProgress: percent => packing(Math.min(99, percent)),
+        playback, source: original, template, page, onProgress: percent => packing(Math.min(99, percent)),
     });
     packing(100);
     send({ type: 'done', outputs: { backgrounds, profile } }, backgrounds.map(tile => tile.buffer.buffer));

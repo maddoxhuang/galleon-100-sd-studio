@@ -7,7 +7,7 @@ import { HTML_LANG, MESSAGES, languageFromTag, noticeFor, type Language, type No
 import { MessagesContext } from '@/i18n/context';
 import { generateOutputs, type ConversionProgress, type Outputs } from '@/utils/conversion';
 import { loadVideo } from '@/utils/videoSource';
-import { inspectProfileTemplate } from '@/utils/importProfile';
+import { inspectProfileTemplate, type ProfileTemplateInfo } from '@/utils/importProfile';
 import { isCurrentPlugin, shortVersion } from '@/utils/plugin';
 import { isProject, readProject, writeProject } from '@/utils/project';
 import { change, redo, startHistory, undo, type History } from '@/utils/history';
@@ -34,7 +34,9 @@ const SHORTCUTS: Record<string, CommandId> = {
 const SHORTCUT_OF: Partial<Record<CommandId, string>> = { exit: 'Alt+F4' };
 for (const [keys, id] of Object.entries(SHORTCUTS)) SHORTCUT_OF[id] ??= keys;
 
-const newEdits = (): Edits => ({ crop: { ...DEFAULT_CROP }, fps: DEFAULT_WEBM_FPS, profileName: '', playback: 'plugin', template: null });
+const newEdits = (): Edits => ({ crop: { ...DEFAULT_CROP }, fps: DEFAULT_WEBM_FPS, profileName: '', playback: 'plugin', template: null, page: null });
+/** A new page, unless the profile only has room on its own pages. */
+const firstPage = (template: ProfileTemplateInfo | null) => template?.mode === 'append' && !template.canAppend ? 0 : null;
 const withoutExtension = (name: string) => name.replace(/\.[^.]+$/, '');
 
 const unsupportedFile = () => Object.assign(new Error('Unsupported file'), { code: 'unsupported-file' });
@@ -193,6 +195,7 @@ export default function Studio() {
                 media = original;
                 Object.assign(nextEdits, settings);
                 if (template) nextEdits.template = { ...await inspectProfileTemplate(template), bytes: template };
+                if (nextEdits.page === null || nextEdits.page >= (nextEdits.template?.pageCount ?? 0)) nextEdits.page = firstPage(nextEdits.template);
             }
             const loaded = await loadSource(media, signal);
             show({ source: loaded, title: file.name }, nextEdits);
@@ -233,7 +236,11 @@ export default function Studio() {
             const chosen = await call('pick-profile');
             if (!chosen) return;
             const bytes = await (await readChosen(chosen)).arrayBuffer();
-            edit({ template: { ...await inspectProfileTemplate(bytes), bytes } }, 'template');
+            const info = await inspectProfileTemplate(bytes);
+            const page = firstPage(info);
+            // The plugin needs the page for itself, so it cannot use one of the user's.
+            if (page !== null && edits.playback === 'plugin') throw Object.assign(new Error('No room for a new page'), { code: 'profile-conflict' });
+            edit({ template: { ...info, bytes }, page }, 'template');
             setNotice(null);
         } catch (error) {
             setNotice(noticeFor(error, 'profile-invalid'));
@@ -244,13 +251,13 @@ export default function Studio() {
 
     const build = async (signal: AbortSignal, onProgress: (progress: ConversionProgress) => void, backgrounds = false) => {
         if (!source) throw new Error('No animation is open.');
-        const { crop, fps, template, playback } = edits;
-        const key = [source, crop, source.kind === 'webm' && fps, profileName, template, playback, language];
+        const { crop, fps, template, playback, page } = edits;
+        const key = [source, crop, source.kind === 'webm' && fps, profileName, template, playback, page, language];
         const last = outputs.current;
         if (last?.key.every((value, index) => value === key[index]) && (!backgrounds || last.value.backgrounds.length)) return last.value;
         try {
             const value = await generateOutputs(source.file, crop, {
-                fps, profileName, functionsPageName: t.profile.functionsPage, playback, backgrounds, template: template?.bytes, signal,
+                fps, profileName, functionsPageName: t.profile.functionsPage, playback, backgrounds, template: template?.bytes, page: page ?? undefined, signal,
                 onProgress: progress => {
                     onProgress(progress);
                     // Converting takes most of the time; packing fills the last tenth.
@@ -295,7 +302,7 @@ export default function Studio() {
         play: { ...text('play'), run: () => setPlaying(!playing), disabled: !isVideo, checked: isVideo && playing },
         install: { ...text('install'), run: () => showDialog('install'), disabled: !open },
         useProfile: { ...text('useProfile'), run: () => void pickTemplate(), disabled: !open || picking },
-        newProfile: { ...text('newProfile'), run: () => edit({ template: null }, 'template'), disabled: !edits.template },
+        newProfile: { ...text('newProfile'), run: () => edit({ template: null, page: null }, 'template'), disabled: !edits.template },
         guide: { ...text('guide'), run: () => showDialog('guide') },
         about: { ...text('about'), run: () => showDialog('about') },
     };

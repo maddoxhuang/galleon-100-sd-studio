@@ -19,7 +19,11 @@ type ProfilePage = { id: string; data: Page };
 export interface ProfileTemplateInfo {
     name: string;
     pageCount: number;
+    /** The names of the pages, in order; a page without one has an empty name. */
+    pages: string[];
     mode: 'replace' | 'append';
+    /** Whether the animation can have a page of its own that the user can get to. */
+    canAppend: boolean;
     addsNavigation: boolean;
 }
 
@@ -117,11 +121,16 @@ function animationPage(page: Page) {
 export function isPictureKey(action: RecordData | undefined, index: number) {
     if (action?.UUID !== 'com.elgato.streamdeck.page.goto' || !record(action.Settings) || action.Settings.PageIndex !== index + 1) return false;
     const state: unknown = Array.isArray(action.States) ? action.States[0] : undefined;
-    return record(state) && state.ShowTitle === false && typeof state.Image === 'string' && /^Images[/\\][^/\\]+\.webp$/i.test(state.Image);
+    return record(state) && state.ShowTitle === false && !state.Title && typeof state.Image === 'string' && /^Images[/\\][^/\\]+\.webp$/i.test(state.Image);
 }
 
-const isPicturePage = ({ data }: ProfilePage, index: number) =>
-    Object.values(data.Controllers.find(c => c.Type === 'Keypad')?.Actions ?? {}).some(action => isPictureKey(action, index));
+const keysOf = ({ data }: ProfilePage) => Object.values(data.Controllers.find(c => c.Type === 'Keypad')?.Actions ?? {});
+
+/** Every key of such a page may be one the user has set up, so the picture on the screen counts as well. */
+const isPicturePage = (page: ProfilePage, index: number) => {
+    const screen = page.data.Controllers.find(c => c.Type === 'Encoder')?.Background;
+    return (typeof screen === 'string' && /^Images[/\\](?:sd100-)*screen\.webp$/i.test(screen)) || keysOf(page).some(action => isPictureKey(action, index));
+};
 
 // Recognize direct page actions and the controls inside a native dial trigger.
 function linksTo(page: Page, index: number, target: number | undefined) {
@@ -140,7 +149,8 @@ function linksTo(page: Page, index: number, target: number | undefined) {
 
 const leftFree = (page: ProfilePage) => !page.data.Controllers.find(c => c.Type === 'Encoder')?.Actions?.['0,0'];
 
-async function parseProfile(buffer: ArrayBuffer) {
+/** target: the page for the animation of a profile that has none yet, instead of a new page. */
+async function parseProfile(buffer: ArrayBuffer, target?: number) {
     const names = checkDirectory(buffer);
     const zip = await JSZip.loadAsync(buffer, { checkCRC32: true });
     const paths = Object.keys(zip.files);
@@ -188,36 +198,58 @@ async function parseProfile(buffer: ArrayBuffer) {
         check(page);
         return page;
     });
+    let pictures = false;
     if (!animation) {
-        const pictures = ordered.filter(isPicturePage);
-        check(pictures.length < 2, 'profile-conflict');
-        animation = pictures[0];
+        const found = ordered.filter(isPicturePage);
+        check(found.length < 2, 'profile-conflict');
+        animation = found[0];
+        pictures = !!animation;
+    }
+    const mode = animation ? 'replace' : 'append';
+    if (!animation && target !== undefined) {
+        animation = ordered[target];
+        check(animation);
     }
     const index = animation ? ordered.indexOf(animation) : ordered.length;
-    const incoming = ordered.some((page, i) => i !== index && linksTo(page.data, i, index));
+    // A page the user has set up keeps its name, its dials and the way to it. The pages
+    // this app makes have nothing but picture keys and always lead to the other pages.
+    const settled = !!animation && (mode === 'append' || (pictures &&
+        (keysOf(animation).some(action => !isPictureKey(action, index)) || !linksTo(animation.data, index, undefined))));
     let addNavigation: ProfilePage | undefined;
-    if (!incoming && (!animation || ordered.length > 1)) {
-        addNavigation = [ordered[index - 1], ordered[index + 1]].find(page => page && leftFree(page));
-        check(addNavigation, 'profile-conflict');
-    }
-    if (animation && ordered.length > 1) {
-        check(leftFree(animation) || linksTo(animation.data, index, undefined), 'profile-conflict');
+    let blocked = false;
+    if (!settled) {
+        const incoming = ordered.some((page, i) => i !== index && linksTo(page.data, i, index));
+        if (!incoming && (!animation || ordered.length > 1)) {
+            addNavigation = [ordered[index - 1], ordered[index + 1]].find(page => page && leftFree(page));
+            blocked = !addNavigation && !pictures;
+        }
+        if (animation && ordered.length > 1 && !leftFree(animation) && !linksTo(animation.data, index, undefined)) blocked = true;
     }
     const info: ProfileTemplateInfo = {
-        name: root.Name, pageCount: ids.length, mode: animation ? 'replace' : 'append', addsNavigation: !!addNavigation,
+        name: root.Name, pageCount: ids.length, pages: ordered.map(({ data }) => typeof data.Name === 'string' ? data.Name.trim() : ''),
+        mode, canAppend: mode === 'append' && !blocked, addsNavigation: !!addNavigation,
     };
-    return { zip, directory, pack, plugins, root, pages: root.Pages, ids, animation, index, addNavigation, info };
+    return { zip, directory, pack, plugins, root, pages: root.Pages, ids, animation, index, settled, addNavigation, blocked, info };
 }
 
-export async function readProfileTemplate(buffer: ArrayBuffer) {
+async function parse(buffer: ArrayBuffer, target?: number) {
     try {
-        return await parseProfile(buffer);
+        return await parseProfile(buffer, target);
     } catch (error) {
         if (error instanceof ProfileError) throw error;
         throw new ProfileError('profile-invalid');
     }
 }
 
+export async function readProfileTemplate(buffer: ArrayBuffer, target?: number) {
+    const template = await parse(buffer, target);
+    check(!template.blocked, 'profile-conflict');
+    return template;
+}
+
+/** A profile that has no room for a new page can still have the animation on one of its own pages. */
 export async function inspectProfileTemplate(template: ArrayBuffer): Promise<ProfileTemplateInfo> {
-    return (await readProfileTemplate(template)).info;
+    const { info, blocked } = await parse(template);
+    check(!blocked || info.mode === 'append', 'profile-conflict');
+    return info;
 }

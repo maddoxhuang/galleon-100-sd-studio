@@ -18,6 +18,8 @@ interface ConversionOptions {
     /** Whether screen.gif and keys.gif are wanted as files. */
     backgrounds: boolean;
     template?: ArrayBuffer;
+    /** The page of the template to use without the plugin, instead of a new one. */
+    page?: number;
     signal: AbortSignal;
     onProgress: (progress: ConversionProgress) => void;
 }
