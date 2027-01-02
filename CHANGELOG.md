@@ -2,6 +2,12 @@
 
 All notable changes to this project are documented in this file. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project uses [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Fixed
+
+- The app could contact Google when it started: if Windows had no spelling dictionary for the display language, the built-in Chromium tried to download one. The spelling check is off now, so nothing is downloaded.
+
 ## [1.2.0] - 2026-12-31
 
 SD100 Studio now works like a desktop app: one button puts the animation on the keyboard, and your work can be saved, undone and continued later. The player plugin is still 2.2.0, and profiles exported with earlier versions keep working.
@@ -83,6 +89,7 @@ First release of SD100 Studio: a Windows desktop rework of [Stream Deck GIF Back
 
 - The web version and support for Stream Deck models other than the GALLEON 100 SD.
 
+[Unreleased]: https://github.com/maddoxhuang/galleon-100-sd-studio/compare/v1.2.0...HEAD
 [1.2.0]: https://github.com/maddoxhuang/galleon-100-sd-studio/compare/v1.1.0...v1.2.0
 [1.1.0]: https://github.com/maddoxhuang/galleon-100-sd-studio/compare/v1.0.0...v1.1.0
 [1.0.0]: https://github.com/maddoxhuang/galleon-100-sd-studio/releases/tag/v1.0.0

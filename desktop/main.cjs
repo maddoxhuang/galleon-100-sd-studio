@@ -353,6 +353,9 @@ async function createWindow() {
 
 async function start() {
     await app.whenReady();
+    // Without a Windows dictionary for the display language, Chromium downloads one
+    // from Google. The request filter below never sees that request.
+    session.defaultSession.setSpellCheckerLanguages([]);
     const webRoot = path.join(__dirname, 'web');
     await fs.access(path.join(webRoot, 'index.html'));
     await loadSettings();
