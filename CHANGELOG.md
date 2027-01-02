@@ -4,6 +4,12 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+Includes player plugin 2.2.1. **Install to keyboard** updates the plugin in Stream Deck. Profiles exported with earlier versions keep working.
+
+### Changed
+
+- The player plugin uses newer versions of its image and USB libraries (sharp 0.35.6 and node-hid 3.5.0). Playback works as in 2.2.0.
+
 ### Fixed
 
 - The app could contact Google when it started: if Windows had no spelling dictionary for the display language, the built-in Chromium tried to download one. The spelling check is off now, so nothing is downloaded.
