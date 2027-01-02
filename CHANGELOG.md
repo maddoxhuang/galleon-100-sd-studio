@@ -8,6 +8,11 @@ All notable changes to this project are documented in this file. The format is b
 
 - The app could contact Google when it started: if Windows had no spelling dictionary for the display language, the built-in Chromium tried to download one. The spelling check is off now, so nothing is downloaded.
 
+### Security
+
+- Electron 44.13.4 includes fixes for the Chromium components that open your GIF and WebM files.
+- The build tools were updated to versions without known vulnerabilities.
+
 ## [1.2.0] - 2026-12-31
 
 SD100 Studio now works like a desktop app: one button puts the animation on the keyboard, and your work can be saved, undone and continued later. The player plugin is still 2.2.0, and profiles exported with earlier versions keep working.

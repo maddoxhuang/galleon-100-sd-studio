@@ -17,8 +17,8 @@
     "gif-encoder-2": "^1.0.5",
     "gifuct-js": "^2.1.2",
     "jszip": "^3.10.1",
-    "react": "19.2.3",
-    "react-dom": "19.2.3"
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
   },
   "devDependencies": {
     "@elgato/cli": "^1.9.0",
@@ -28,8 +28,8 @@
     "@types/react": "^19",
     "@types/react-dom": "^19",
     "buffer": "6.0.3",
-    "electron": "44.7.0",
-    "electron-builder": "26.15.3",
+    "electron": "44.13.4",
+    "electron-builder": "26.18.0",
     "esbuild": "^0.28.2",
     "eslint": "^9",
     "eslint-plugin-react-hooks": "^7.1.1",
@@ -39,10 +39,17 @@
     "playwright": "1.64.0",
     "pngjs": "^7.0.0",
     "process": "0.11.10",
-    "sharp": "^0.35.4",
+    "sharp": "^0.35.6",
     "stream-browserify": "3.0.0",
     "typescript": "^5",
     "typescript-eslint": "^8.71.1",
-    "ws": "^8.22.0"
+    "ws": "^8.23.4"
+  },
+  "overrides": {
+    "tar": "^8.2.3",
+    "minimatch@9": "^11.0.31",
+    "minimatch@10": "^11.0.31",
+    "node-gyp": "^13.2.0",
+    "semver@7": "^7.8.6"
   }
 }

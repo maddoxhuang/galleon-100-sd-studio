@@ -216,7 +216,7 @@ The plugin source is in `streamdeck-plugin/`. Stream Deck provides the Node.js 2
 
 ## Build from source
 
-Requires Windows x64 and Node.js 24.
+Requires Windows x64 and Node.js 24 (24.15 or later).
 
 ```powershell
 npm ci
