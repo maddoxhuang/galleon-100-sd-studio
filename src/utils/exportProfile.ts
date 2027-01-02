@@ -28,11 +28,7 @@ const toBase64 = (bytes: Uint8Array): string => {
 };
 
 /** Generate a UUID v4 */
-const uuidv4 = (): string =>
-    'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (c) => {
-        const r = (Math.random() * 16) | 0;
-        return (c === 'x' ? r : (r & 0x3) | 0x8).toString(16);
-    });
+const uuidv4 = (): string => crypto.randomUUID();
 
 // Native GALLEON default profile: Action Trigger entries are ordered
 // counter-clockwise / press / clockwise. PageIndex is zero-based.
